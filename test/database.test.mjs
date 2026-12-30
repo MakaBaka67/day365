@@ -14,7 +14,8 @@ if (process.env.CI) assert.ok(python, 'CI must run the Python test');
 const left = () => spawnSync('docker', ['ps', '-aq', '--filter', 'label=day365']).stdout.toString().trim();
 const last = async (opt) => {
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'd365-db-')), 'out'), f = out + '.mjs';
-  fs.writeFileSync(f, `import fs from 'node:fs'; export async function finish({ request }) { fs.writeFileSync(${JSON.stringify(out)}, (await request('GET', '/')).text); }`);
+  fs.writeFileSync(f, `import fs from 'node:fs'; export async function finish({ request }) { fs.writeFileSync(process.env.D365_OUT, (await request('GET', '/')).text); }`);
+  process.env.D365_OUT = out;
   const r = await run({ tz: 'Europe/Amsterdam', probes: ['/'], control: false, ...opt, scenario: f });
   return { ...r, s: JSON.parse(fs.readFileSync(out, 'utf8')) };
 };

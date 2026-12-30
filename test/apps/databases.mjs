@@ -26,5 +26,5 @@ http.createServer(async (q, r) => {
   try {
     const rows = [Number((await p.query('select count(*) n from t')).rows[0].n), (await m.query('select count(*) n from t'))[0][0].n];
     r.end(JSON.stringify({ rows, hours, late, off, errors, now: await look() }));
-  } catch (e) { r.statusCode = 500; r.end(e.stack); }
+  } catch (e) { console.error(e); r.statusCode = 500; r.end(); }
 }).listen(process.env.PORT);
