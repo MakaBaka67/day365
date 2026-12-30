@@ -4,12 +4,14 @@
 
 <h1 align="center">Day365</h1>
 
-<p align="center"><b>Fast-forward your Node app through a year and see what breaks.</b><br>For developers and their coding agents. No code changes, no account, no dependencies.</p>
+<p align="center"><b>Fast-forward your Node or Python app through a year and see what breaks.</b><br>For developers and their coding agents. No code changes, no account, no dependencies.</p>
 
 <p align="center">
   <a href="https://github.com/laaielichter/day365/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/day365/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-14225C" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/node-20%2B-14225C" alt="Node 20 or newer">
+  <img src="https://img.shields.io/badge/python-3.9%2B-14225C" alt="Python 3.9 or newer">
+  <a href="https://www.npmjs.com/package/day365"><img src="https://img.shields.io/npm/v/day365?color=14225C" alt="Version on npm"></a>
   <img src="https://img.shields.io/badge/dependencies-0-14225C" alt="No dependencies">
 </p>
 
@@ -50,14 +52,19 @@ A small shop with four planted bugs. A normal test passes. A year does not:
 
 ```
 npx day365 --tz Europe/Amsterdam -- node server.js
+npx day365 --tz Europe/Amsterdam -- python app.py
+npx day365 --tz Europe/Amsterdam --port 8000 -- uvicorn main:app --port 8000
 ```
+
+Python 3.9 or newer works the same way, with threads and with asyncio. You still need Node 20 to run Day365 itself.
 
 Your app must listen on `$PORT`, or pass `--port 3000`. Pick a time zone with daylight saving. Without any setup Day365 looks for:
 
 - crashes, and pages that stop working
 - errors that are new in the log
-- timers above Node's 24.8-day limit, which fire at once
-- daily jobs that run twice or not at all (`node-cron`, `croner` and `node-schedule`, loaded with `require`)
+- Node timers above the 24.8-day limit, which fire at once
+- background threads that die, in Python
+- daily jobs that run twice or not at all. Node: `node-cron`, `croner` and `node-schedule`, loaded with `require`. Python: APScheduler, `schedule` and Celery beat
 - memory, timers and files that keep growing
 
 ### Add promises
@@ -93,16 +100,18 @@ Any other agent can follow [`skills/day365/SKILL.md`](skills/day365/SKILL.md). A
 
 ## How it works
 
-1. **Your app gets its own clock.** Day365 replaces `Date`, all timers, `performance.now`, `process.hrtime`, `process.uptime` and file times inside the app. Your computer keeps the real time.
+1. **Your app gets its own clock.** Day365 replaces every clock, timer and file time inside the app: `Date` and `setTimeout` in Node, `time`, `datetime`, `asyncio` and thread waits in Python. SQLite gets the simulated date too. Your computer keeps the real time.
 2. **Time jumps when the app is idle.** The clock waits for queries, files, compression and child processes, so a timeout never fires early because time went fast.
 3. **The same load runs again without time.** A crash or error that also happens when no day passes is not a time bug, so it is left out.
 
-The app runs in a copy of its folder and Node code in it cannot reach other machines. A simulated year sends no real email. Read [what is protected and what is not](SECURITY.md).
+The app runs in a copy of its folder and its Node or Python code cannot reach other machines. A simulated year sends no real email. Read [what is protected and what is not](SECURITY.md).
 
 ## What it cannot do yet
 
-- Only Node. Python is the next step.
-- SQL such as `CURRENT_TIMESTAMP` gets the real date. Day365 lists the files where it sees this.
+- Only Node and Python.
+- PostgreSQL and MySQL answer `NOW()` with the real date. Day365 lists the files where it sees this. In Node, SQLite works through `node:sqlite` and `better-sqlite3`.
+- Python apps on gevent or eventlet, and countdowns in a Celery worker, keep the real clock.
+- Python on Windows uses the time zone of the computer, not `--tz`.
 - A database on your own machine is the real one. Use a test database.
 - Timers shorter than a minute run once per simulated minute.
 - Busy apps take longer. Uptime Kuma needs about 4 seconds per day.
@@ -114,7 +123,7 @@ The app runs in a copy of its folder and Node code in it cannot reach other mach
 | Fake timers in a test framework | no | no | no |
 | [libfaketime](https://github.com/wolfcw/libfaketime) | yes | yes | no |
 | [ChronoWarp](https://github.com/md1qamar/chronowarp) | yes | yes | no, you move the clock and look |
-| Day365 | Node only | yes | yes |
+| Day365 | Node and Python | yes | yes |
 
 ## Help
 

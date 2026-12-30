@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Day365: run your app through a year in seconds</title>
-<meta name="description" content="Your app works today. Will it work on day 365? Fast-forward your Node app through a year and see what breaks.">
+<meta name="description" content="Your app works today. Will it work on day 365? Fast-forward your Node or Python app through a year and see what breaks.">
 <meta property="og:title" content="Your app works today. Will it work on day 365?">
-<meta property="og:description" content="Fast-forward your Node app through a year and see what breaks.">
+<meta property="og:description" content="Fast-forward your Node or Python app through a year and see what breaks.">
 <meta property="og:image" content="https://laaielichter.github.io/day365/og.png">
 <meta property="og:url" content="https://laaielichter.github.io/day365/">
 <meta name="twitter:card" content="summary_large_image">
@@ -108,7 +108,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
   <div class="wrap">
     <nav class="bar" aria-label="Main"><a class="name" href="#">Day365</a><a href="https://github.com/laaielichter/day365">GitHub</a></nav>
     <h1>Your app works today. Will it work on day 365?</h1>
-    <p class="lead">Day365 runs your Node app through a whole year in seconds to minutes and shows you the day it breaks.</p>
+    <p class="lead">Day365 runs your Node or Python app through a whole year in seconds to minutes and shows you the day it breaks.</p>
     <div class="cmd"><code id="cmd">npx day365 demo</code><button type="button" id="copy">Copy</button></div>
     <div class="planner" id="planner" role="group" aria-label="The year 2027 in the demo app"></div>
     <div class="play"><button type="button" id="play">Play the year</button><output id="where" aria-live="off">1 January 2027</output></div>
@@ -137,6 +137,18 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <li><h3>Time jumps when the app is idle</h3>If nothing happens until 3 o'clock, it is 3 o'clock. While a query or a file is still busy, the clock waits.</li>
       <li><h3>The same load runs again, without time</h3>What also breaks when no day passes is not a time bug, so it is left out.</li>
     </ol>
+  </div></section>
+
+  <section><div class="wrap split">
+    <div>
+      <h2>Node and Python, no code changes</h2>
+      <p>Put <code>npx day365 --</code> in front of the command that starts your app. That is all.</p>
+      <p>The daily jobs of these schedulers are checked one by one: a run that is missed or doubled when the clocks change is reported with its date.</p>
+    </div>
+    <dl>
+      <dt>Node 20 and newer</dt><dd>Every timer, <code>node-cron</code>, <code>croner</code> and <code>node-schedule</code>. SQLite through <code>node:sqlite</code> and <code>better-sqlite3</code>.</dd>
+      <dt>Python 3.9 and newer</dt><dd>Threads and asyncio, Flask, FastAPI and Gunicorn. APScheduler, <code>schedule</code> and Celery beat. SQLite.</dd>
+    </dl>
   </div></section>
 
   <section><div class="wrap split">
@@ -170,15 +182,19 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
 
 # Any other agent
 npx day365 --json \
-  --tz Europe/Amsterdam -- node server.js</code></pre>
+  --tz Europe/Amsterdam -- node server.js
+
+# Python works the same way
+npx day365 --json \
+  --tz Europe/Amsterdam -- python app.py</code></pre>
     </div>
   </div></section>
 
   <section><div class="wrap split">
     <h2>What it cannot do yet</h2>
     <dl>
-      <dt>Only Node</dt><dd>Python is the next step.</dd>
-      <dt>The database keeps its own clock</dt><dd>SQL that asks for the current time gets the real date. Day365 lists the files where it sees this.</dd>
+      <dt>Only Node and Python</dt><dd>Node 20 or newer, Python 3.9 or newer. Apps on gevent or eventlet keep the real clock.</dd>
+      <dt>PostgreSQL and MySQL keep their own clock</dt><dd>SQLite sees the simulated date. The other two answer with the real one. Day365 lists the files where it sees this.</dd>
       <dt>Outside services are blocked</dt><dd>A year of real emails or payments would be a disaster, so the app can only reach your own machine. A database on that machine is still the real one: use a test database.</dd>
       <dt>Timers shorter than a minute run once a minute</dt><dd>That keeps a year short. Races within a second need another tool.</dd>
     </dl>

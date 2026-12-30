@@ -1,4 +1,4 @@
-// Day365 scenario. Run it with:  npx day365 -- node server.js
+// Day365 scenario. Run it with:  npx day365 -- node server.js  (or: python app.py)
 // On every simulated day `day` runs first, then every promise is checked.
 
 /** Runs once, before day 0. Create accounts and log in here. */

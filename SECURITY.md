@@ -9,7 +9,7 @@ Include the version, your operating system and the steps to reproduce it. Remove
 ## What Day365 protects
 
 - **Your files.** The app runs in a temporary copy of its folder, which is deleted afterwards. `--in-place` turns this off.
-- **The outside world.** Connections from Node code to other machines are refused, so a simulated year sends no real email and no payments. `--allow-net` makes an exception for one host.
+- **The outside world.** Connections from Node and Python code to other machines are refused, so a simulated year sends no real email and no payments. `--allow-net` makes an exception for one host.
 - **Your clock.** The system time is never changed.
 
 ## What it does not protect

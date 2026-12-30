@@ -37,6 +37,15 @@ test('daylight saving: a 02:30 job is reported, a 12:00 job is not', async () =>
   assert.ok(Math.abs(s.ages - 3) < 0.01, `file age was ${s.ages} days`);
 });
 
+test('SQLite and started programs see the simulated date', { skip: Number(process.versions.node.split('.')[0]) < 22 ? 'needs node:sqlite' : false }, async () => {
+  const read = out();
+  const r = await run({ ...base, command: node('sqlite.mjs'), days: 60, probes: ['/'], scenario: keep('/') });
+  assert.deepEqual(r.findings, []);
+  const s = JSON.parse(read());
+  assert.match(s.sql.at, /^2027-03-02 12:0/); assert.match(s.sql.b, /^2027-03-02 12:0/); assert.equal(s.sql.c, '2027-03-03'); assert.equal(s.sql.e, '2027-03-03'); assert.equal(s.sql.t, 'integer');
+  assert.ok(Math.abs(s.sync) < 60000 && Math.abs(s.async) < 60000, `a child process was ${s.sync} and ${s.async} ms off`);
+});
+
 test('nothing reaches the internet unless allowed', async () => {
   const read = out();
   const r = await run({ ...base, command: node('misc.cjs'), days: 1, scenario: keep('/out') });

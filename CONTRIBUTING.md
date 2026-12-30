@@ -5,6 +5,7 @@ Thanks for helping. Comment on an issue to claim it, and it is yours.
 ```
 git clone https://github.com/laaielichter/day365 && cd day365
 npm install
+pip install apscheduler schedule   # for the Python tests
 npm test
 ```
 
