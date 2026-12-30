@@ -91,7 +91,7 @@ export async function simulate(opt, moveTime = true) {
   const server = net.createServer((c) => serve(c, false));
   const serve = (c, guarded) => {
     let buf = ''; c.setEncoding('utf8'); c.on('error', () => {});
-    c.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { let m; try { m = JSON.parse(buf.slice(0, i)); } catch { return c.destroy(); } buf = buf.slice(i + 1); if (m.type === 'hello') { if (guarded && m.token !== token) return c.destroy(); procs.set(c, m); } else if (guarded && !procs.has(c)) return c.destroy(); else if (m.type === 'done') { waiters.get(m.re)?.(m); waiters.delete(m.re); } else { rec.events.push({ ...m, day }); if (opt.verbose) log(`[day ${day}] day365 event ${JSON.stringify(m).slice(0, 300)}`); } } });
+    c.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { let m; try { m = JSON.parse(buf.slice(0, i)); } catch { return c.destroy(); } buf = buf.slice(i + 1); if (m.type === 'hello') { if (guarded && m.token !== token) return c.destroy(); procs.set(c, m); } else if (guarded && !procs.has(c)) return c.destroy(); else if (m.type === 'done') { const w = waiters.get(m.re); waiters.delete(m.re); if (typeof w === 'function') w(m); } else { rec.events.push({ ...m, day }); if (opt.verbose) log(`[day ${day}] day365 event ${JSON.stringify(m).slice(0, 300)}`); } } });
     c.on('close', () => { procs.delete(c); for (const [k, w] of waiters) if (w.c === c) { w(null); waiters.delete(k); } });
   };
   await new Promise((ok, no) => { server.on('error', no); server.listen(sock, ok); });

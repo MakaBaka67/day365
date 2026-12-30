@@ -15,7 +15,8 @@ const base = { cwd: apps, tz: 'Europe/Amsterdam', start: Date.parse('2027-01-01T
 const skip = python ? false : 'no Python 3.9 or newer';
 const last = async (opt, url = '/') => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'd365-py-')), f = path.join(dir, 's.mjs'), out = path.join(dir, 'out');
-  fs.writeFileSync(f, `import fs from 'node:fs'; export async function finish({ request, control }) { if (!control) fs.writeFileSync(${JSON.stringify(out)}, (await request('GET', '${url}')).text); }`);
+  fs.writeFileSync(f, `import fs from 'node:fs'; export async function finish({ request, control }) { if (!control) fs.writeFileSync(process.env.D365_OUT, (await request('GET', process.env.D365_URL)).text); }`);
+  Object.assign(process.env, { D365_OUT: out, D365_URL: url });
   const r = await run({ ...base, ...opt, scenario: f });
   return { ...r, text: fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '' };
 };

@@ -18,7 +18,7 @@ jobs:
         python: ['3.13']
         include: # one Mac, because GitHub has few of them and the others would wait for hours
           - { os: macos-latest, node: 24, python: '3.13' }
-          - { os: ubuntu-latest, node: 24, python: '3.9' }
+          - { os: ubuntu-24.04, node: 24, python: '3.9' } # newer images have no 3.9
           - { os: ubuntu-latest, node: 24, python: '3.11' }
           - { os: ubuntu-latest, node: 24, python: '3.14' }
     runs-on: ${{ matrix.os }}
