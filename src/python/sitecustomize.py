@@ -498,6 +498,10 @@ def _start(address):
     def patch_subprocess(m):
         init = m.Popen.__init__
 
+        class real_time:  # it naps until a program has ended, and a program lives in real time
+            def __getattr__(self, k): return sleep if k == 'sleep' else getattr(time, k)
+        if hasattr(m, 'time'): m.time = real_time()
+
         def __init__(self, *a, **k):
             pass_clock(os.environ)
             if k.get('env') and 'DAY365_SOCKET' in k['env']: k['env'] = dict(k['env']); pass_clock(k['env'])
