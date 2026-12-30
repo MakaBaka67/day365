@@ -7,7 +7,7 @@
 <p align="center"><b>Fast-forward your Node or Python app through a year and see what breaks.</b><br>For developers and their coding agents. No code changes, no account, no dependencies.</p>
 
 <p align="center">
-  <a href="https://github.com/laaielichter/day365/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/day365/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="https://github.com/laaielichter/day365/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/laaielichter/day365/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-14225C" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/node-20%2B-14225C" alt="Node 20 or newer">
   <img src="https://img.shields.io/badge/python-3.9%2B-14225C" alt="Python 3.9 or newer">

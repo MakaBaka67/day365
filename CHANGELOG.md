@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Python on Windows: apps that use asyncio could stall for minutes or jump ahead of a reply. Day365 took the pair of sockets that wakes the event loop for a question without an answer.
+
 ## 0.2.0
 
 - **Python.** `npx day365 -- python app.py` runs a Python 3.9+ app through a year. Threads, asyncio, Flask, FastAPI and Gunicorn keep their timing, and real work still holds the clock. A background thread that dies is a finding.
