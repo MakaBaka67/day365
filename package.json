@@ -1,7 +1,7 @@
 {
   "name": "day365",
-  "version": "0.1.0",
-  "description": "Your app works today. Will it work on day 365? Fast-forward a Node app through a year and see what breaks.",
+  "version": "0.2.0",
+  "description": "Your app works today. Will it work on day 365? Fast-forward a Node or Python app through a year and see what breaks.",
   "type": "module",
   "bin": {
     "day365": "bin/day365.mjs"
@@ -10,13 +10,14 @@
   "files": [
     "bin",
     "src",
+    "!**/__pycache__",
     "demo",
     "skills",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/day365.test.mjs"
+    "test": "node --test test/day365.test.mjs test/python.test.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -33,6 +34,13 @@
     "simulation",
     "dst",
     "cron",
+    "nodejs",
+    "python",
+    "asyncio",
+    "fastapi",
+    "flask",
+    "celery",
+    "sqlite",
     "timezone",
     "vibe-coding",
     "cli"

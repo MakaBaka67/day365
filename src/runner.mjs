@@ -4,15 +4,23 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const DAY = 864e5;
 const PRELOAD = fileURLToPath(new URL('./preload.cjs', import.meta.url));
+const PYTHON = fileURLToPath(new URL('./python', import.meta.url)); // Python runs the sitecustomize.py in here
 
-/** Copy the project so a simulated year never touches the real data. node_modules is linked. */
+/** Copy the project so a simulated year never touches the real data. node_modules and Python environments are linked. */
 export function sandbox(cwd) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'day365-')));
-  fs.cpSync(cwd, dir, { recursive: true, verbatimSymlinks: true, filter: (s) => { const r = path.relative(cwd, s); return r !== 'node_modules' && r !== '.git'; } });
+  const envs = [];
+  fs.cpSync(cwd, dir, { recursive: true, verbatimSymlinks: true, filter: (s) => {
+    const r = path.relative(cwd, s);
+    if (r && fs.existsSync(path.join(s, 'pyvenv.cfg'))) { envs.push(r); return false; }
+    return r !== 'node_modules' && r !== '.git' && path.basename(s) !== '__pycache__';
+  } });
+  for (const r of envs) fs.symlinkSync(fs.realpathSync(path.join(cwd, r)), path.join(dir, r), 'junction');
   // Link the nearest node_modules, which may sit higher up in a monorepo.
   for (let d = path.resolve(cwd); ; d = path.dirname(d)) {
     const nm = path.join(d, 'node_modules');
@@ -43,14 +51,14 @@ function requester(port) {
 
 /** SQL that asks the database for the time gets the real time, not the simulated one. Tell the user. */
 function nativeClocks(dir) {
-  const hits = [], re = /CURRENT_TIMESTAMP|\b(?:datetime|DATETIME)\(\s*['"]now|(?<![.\w])NOW\(\)|(?<![.\w])unixepoch\(\s*\)|@default\(now\(\)\)/;
-  const skip = /^(node_modules|dist|build|public|test|tests|docs|\..*)$/;
+  const hits = [], re = /CURRENT_TIMESTAMP|\b(?:datetime|DATETIME)\(\s*['"]now|(?<![.\w])NOW\(\)|(?<![.\w])unixepoch\(\s*\)|@default\(now\(\)\)|\bfunc\.(?:now|current_timestamp)\(/;
+  const skip = /^(node_modules|venv|env|site-packages|__pycache__|dist|build|public|test|tests|docs|\..*)$/;
   const walk = (d, depth) => {
     if (depth > 6 || hits.length >= 5) return;
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       if (skip.test(e.name)) continue;
       const p = path.join(d, e.name);
-      try { if (e.isDirectory()) walk(p, depth + 1); else if (/\.(m?[jt]s|cjs|sql|prisma)$/.test(e.name) && fs.statSync(p).size < 5e5 && re.test(fs.readFileSync(p, 'utf8')) && hits.length < 5) hits.push(path.relative(dir, p)); } catch {}
+      try { if (e.isDirectory()) walk(p, depth + 1); else if (/\.(m?[jt]s|cjs|py|sql|prisma)$/.test(e.name) && fs.statSync(p).size < 5e5 && re.test(fs.readFileSync(p, 'utf8')) && hits.length < 5) hits.push(path.relative(dir, p)); } catch {}
     }
   };
   walk(dir, 0); return hits;
@@ -62,26 +70,41 @@ function dirSizes(dir) {
   walk(dir); return out;
 }
 
+/** Does the project use a database whose clock Day365 cannot move? */
+function otherDatabase(dir) {
+  return ['package.json', 'requirements.txt', 'pyproject.toml', 'Pipfile'].some((f) => { try { return /\b(pg|postgres|postgresql|mysql2?|mariadb|psycopg\w*|asyncpg|pymysql|mysqlclient|tedious|oracledb|(?<!better-)sqlite3)\b/i.test(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return false; } });
+}
+
 /** One pass. `moveTime:false` is the control run: same load, clock stays on day 0. */
 export async function simulate(opt, moveTime = true) {
-  const { command, days = 365, tz, probes = [], env = {}, log = () => {} } = opt;
-  const start = opt.start ?? Date.now();
+  // Windows cannot give Python a time zone by name, so there it keeps the zone of the computer.
+  const winPython = process.platform === 'win32' && /(^|[\\/])(py|python[\d.]*|uv|uvx|flask|uvicorn|fastapi|hypercorn|waitress-serve|django-admin|celery)(\.exe)?$/i.test(opt.command[0]);
+  const { command, days = 365, probes = [], env = {}, log = () => {} } = opt;
+  const tz = winPython ? Intl.DateTimeFormat().resolvedOptions().timeZone : opt.tz;
+  const start = opt.start ?? Date.now(), token = randomUUID();
   const work = opt.inPlace ? opt.cwd : sandbox(opt.cwd);
   const port = opt.port || await freePort();
   const sock = process.platform === 'win32' ? `\\\\.\\pipe\\day365-${process.pid}-${port}` : path.join(os.tmpdir(), `day365-${process.pid}-${port}.sock`);
   const procs = new Map(), waiters = new Map();
   let nextId = 0, day = 0, exited = null;
   const rec = { start, days, tz, moveTime, events: [], logs: [], probes: [], stats: [], files: [], promises: [], requests: 0, work };
-  const server = net.createServer((c) => {
+  const server = net.createServer((c) => serve(c, false));
+  const serve = (c, guarded) => {
     let buf = ''; c.setEncoding('utf8'); c.on('error', () => {});
-    c.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1); if (m.type === 'hello') procs.set(c, m); else if (m.type === 'done') { waiters.get(m.re)?.(m); waiters.delete(m.re); } else { rec.events.push({ ...m, day }); if (opt.verbose) log(`[day ${day}] day365 event ${JSON.stringify(m).slice(0, 300)}`); } } });
+    c.on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { let m; try { m = JSON.parse(buf.slice(0, i)); } catch { return c.destroy(); } buf = buf.slice(i + 1); if (m.type === 'hello') { if (guarded && m.token !== token) return c.destroy(); procs.set(c, m); } else if (guarded && !procs.has(c)) return c.destroy(); else if (m.type === 'done') { waiters.get(m.re)?.(m); waiters.delete(m.re); } else { rec.events.push({ ...m, day }); if (opt.verbose) log(`[day ${day}] day365 event ${JSON.stringify(m).slice(0, 300)}`); } } });
     c.on('close', () => { procs.delete(c); for (const [k, w] of waiters) if (w.c === c) { w(null); waiters.delete(k); } });
-  });
+  };
   await new Promise((ok, no) => { server.on('error', no); server.listen(sock, ok); });
+  // Python cannot read and write a Windows pipe at the same time, so there it gets a local port and a token.
+  const tcp = process.platform === 'win32' ? net.createServer((c) => serve(c, true)) : null;
+  if (tcp) await new Promise((ok, no) => { tcp.on('error', no); tcp.listen(0, '127.0.0.1', ok); });
 
   const child = spawn(command[0], command.slice(1), {
     cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, PORT: String(port), ...env, ...(tz ? { TZ: tz } : {}), NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(PRELOAD)}`.trim(), DAY365_SOCKET: sock, DAY365_START: String(start), DAY365_REAL_START: String(Date.now()), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
+    env: { ...process.env, PORT: String(port), ...env, ...(tz ? { TZ: tz } : {}), NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(PRELOAD)}`.trim(), DAY365_SOCKET: sock,
+      PYTHONPATH: [PYTHON, process.env.PYTHONPATH, env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1', DAY365_PYTHON: tcp ? `tcp:${tcp.address().port}` : sock, DAY365_TOKEN: token,
+      GUNICORN_CMD_ARGS: `--timeout 0 ${env.GUNICORN_CMD_ARGS ?? process.env.GUNICORN_CMD_ARGS ?? ''}`, // its watchdog would kill a worker whose clock runs ahead
+      DAY365_START: String(start), DAY365_REAL_START: String(Date.now()), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
   });
   child.on('exit', (code, signal) => { exited = { code, signal, day }; });
   child.on('error', (e) => { exited = { code: -1, error: e.message, day }; });
@@ -90,13 +113,15 @@ export async function simulate(opt, moveTime = true) {
 
   const raw = requester(port);
   const request = async (...a) => { rec.requests++; return raw(...a); };
-  const cleanup = async () => { if (!exited) { child.kill('SIGTERM'); await Promise.race([new Promise((r) => child.on('exit', r)), new Promise((r) => setTimeout(r, 3000))]); if (!exited) child.kill('SIGKILL'); } server.close(); for (const c of procs.keys()) c.destroy(); try { fs.unlinkSync(sock); } catch {} if (!opt.inPlace && !opt.keep) fs.rmSync(work, { recursive: true, force: true }); };
+  const cleanup = async () => { if (!exited) { child.kill('SIGTERM'); await Promise.race([new Promise((r) => child.on('exit', r)), new Promise((r) => setTimeout(r, 3000))]); if (!exited) child.kill('SIGKILL'); } server.close(); tcp?.close(); for (const c of procs.keys()) c.destroy(); try { fs.unlinkSync(sock); } catch {} if (!opt.inPlace && !opt.keep) fs.rmSync(work, { recursive: true, force: true }); };
 
   try {
     rec.nativeClocks = nativeClocks(work);
     const t0 = Date.now(); let up = false;
     while (Date.now() - t0 < (opt.bootTimeout || 60000) && !exited) { const r = await raw('GET', opt.ready || '/', { timeout: 3000 }); if (r.status) { up = true; break; } await new Promise((r) => setTimeout(r, 200)); }
     if (!up) throw new Error(`The app did not answer on port ${port}. ${exited ? `It exited with code ${exited.code}.` : 'It must listen on $PORT, or pass --port.'}\n${rec.logs.slice(-15).map((l) => l.line).join('\n')}`);
+    for (let i = 0; i < 100 && !procs.size && !exited; i++) await new Promise((r) => setTimeout(r, 20));
+    if (!procs.size) throw new Error('The app runs, but Day365 could not give it a clock. It works for Node and for Python 3.9 or newer (not with python -I, -E or -S).');
     const scenario = opt.scenario ? await import(`${pathToFileURL(path.resolve(opt.scenario))}?${moveTime}`) : {};
     const ctx = { request, state: {}, control: !moveTime, get day() { return day; }, get now() { return new Date(start + (moveTime ? day : 0) * DAY); }, work, port };
     if (scenario.setup) await scenario.setup(ctx);
@@ -108,11 +133,14 @@ export async function simulate(opt, moveTime = true) {
       for (const [name, fn] of Object.entries(scenario.promises || {})) try { const v = await fn(ctx); if (v !== true && v !== undefined) rec.promises.push({ day, name, message: String(v) }); } catch (e) { rec.promises.push({ day, name, message: e.message }); }
       if (exited) break;
       if (day % sampleEvery === 0 || day === days) { const st = (await call({ cmd: 'stats', gc: true })).filter(Boolean); rec.stats.push({ day, heap: st.reduce((a, s) => a + s.heap, 0), timers: st.reduce((a, s) => a + s.timers, 0) }); rec.files.push({ day, sizes: dirSizes(work) }); }
+      const broken = rec.events.find((e) => e.type === 'internal'); // never call an app healthy when the clock itself failed
+      if (broken) throw new Error(`Day365 has a bug and stopped. Please report it: https://github.com/laaielichter/day365/issues/new\n${broken.message}`);
       if (day === days) break;
       if (moveTime) { const tA = Date.now(); const multi = procs.size > 1, parts = multi ? 24 : 1; for (let k = 1; k <= parts && !exited; k++) await call({ cmd: 'advance', to: start + day * DAY + (DAY * k) / parts }); if (opt.verbose) log(`[day ${day}] day365 advance took ${Date.now() - tA} ms, ${procs.size} process(es)`); }
       if (opt.progress && day % 5 === 0) opt.progress(day, days, new Date(start + day * DAY));
     }
     rec.realMs = Date.now() - real0; rec.processes = procs.size;
+    if (rec.events.some((e) => e.type === 'sqlite') && !otherDatabase(work)) rec.nativeClocks = [];
     if (exited) rec.exited = exited;
     if (scenario.finish) await scenario.finish(ctx);
     return rec;

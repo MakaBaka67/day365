@@ -4,9 +4,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from '../src/runner.mjs';
 
-const help = `day365: fast-forward your Node app through a year and see what breaks.
+const help = `day365: fast-forward your Node or Python app through a year and see what breaks.
 
   day365 [options] -- node server.js
+  day365 [options] -- python app.py
   day365 demo         see it work on a small shop with four planted bugs
   day365 init         write a day365.scenario.mjs to fill in
 
@@ -35,7 +36,7 @@ const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 if (own[0] === 'init') {
   if (fs.existsSync('day365.scenario.mjs')) fail('day365.scenario.mjs already exists');
   fs.copyFileSync(here('../src/template.mjs'), 'day365.scenario.mjs');
-  console.log('Wrote day365.scenario.mjs. Fill in what your users do, then run: npx day365 -- node server.js');
+  console.log('Wrote day365.scenario.mjs. Fill in what your users do, then run: npx day365 -- node server.js (or python app.py)');
   process.exit(0);
 }
 if (own[0] === 'demo') {

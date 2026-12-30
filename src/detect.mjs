@@ -45,7 +45,8 @@ export function analyse(r, control) {
   // log lines that only appear once time has passed
   const cSig = new Set((control?.logs || []).map((l) => sig(l.line))), day0 = new Set(r.logs.filter((l) => l.day === 0).map((l) => sig(l.line)));
   const news = new Map();
-  for (const l of r.logs) { if (l.day === 0 || !bad.test(l.line) || /^\s+at /.test(l.line)) continue; const k = sig(l.line); if (cSig.has(k) || day0.has(k)) continue; const n = news.get(k); if (n) n.count++; else news.set(k, { day: l.day, line: l.line, count: 1 }); }
+  let trace = false; // the indented lines of a Python traceback say nothing on their own
+  for (const l of r.logs) { if (/^\s*Traceback \(most recent/.test(l.line)) { trace = true; continue; } if (trace && /^\s/.test(l.line)) continue; trace = false; if (l.day === 0 || !bad.test(l.line) || /^\s+at /.test(l.line)) continue; const k = sig(l.line); if (cSig.has(k) || day0.has(k)) continue; const n = news.get(k); if (n) n.count++; else news.set(k, { day: l.day, line: l.line, count: 1 }); }
   for (const n of [...news.values()].slice(0, 15)) add('warn', 'log', n.day, `new error in the log: ${n.line.replace(/\x1b\[[0-9;]*m/g, '').slice(0, 200)}`, `${n.count} times this year, never on day 0`);
 
   // growth

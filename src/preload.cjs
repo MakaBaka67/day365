@@ -239,8 +239,58 @@ if (addr) {
     croner: (m) => { const C = m.Cron || m.default || m; if (typeof C !== 'function') return; const W = new Proxy(C, { construct: (T, a) => new T(...wrapLast('croner', a)), apply: (T, t, a) => new C(...wrapLast('croner', a)) }); return typeof m === 'function' ? W : new Proxy(m, { get: (o, k) => (o[k] === C ? W : o[k]) }); },
     'node-schedule': (m) => { if (patched.has(m)) return; patched.add(m); const o = m.scheduleJob; m.scheduleJob = function (...a) { const i = a.findIndex((x) => typeof x === 'function'); if (i > 0) a[i] = watch('node-schedule', typeof a[i - 1] === 'object' ? JSON.stringify(a[i - 1]) : a[i - 1], a[i]); return o.apply(this, a); }; },
   };
+
+  // ---- SQLite asks the computer for the time. Let it ask this clock instead. ----
+  const sqlNow = () => new R.Date(vnow()).toISOString().replace('T', ' ').slice(0, 23);
+  const sqlite = (Db) => {
+    const proto = Db && Db.prototype;
+    if (!proto || typeof proto.function !== 'function' || patched.has(proto)) return;
+    patched.add(proto);
+    const prepare = proto.prepare, done = new WeakSet(); let plain;
+    const ask = (name, a) => {
+      if (!plain) { plain = new Db(':memory:'); done.add(plain); }
+      const v = prepare.call(plain, `SELECT ${name}(${a.map(() => '?').join()}) AS v`).get(...a).v;
+      return name === 'unixepoch' && Number.isInteger(v) ? BigInt(v) : v; // a number would become a REAL
+    };
+    const follow = (name) => {
+      const i = name === 'strftime' ? 1 : 0;
+      return (...a) => {
+        const word = typeof a[i] === 'string' ? a[i].toLowerCase() : '';
+        if (a.length === i || word === 'subsec' || word === 'subsecond') a.splice(i, 0, sqlNow());
+        else if (word === 'now') a[i] = sqlNow();
+        return ask(name, a);
+      };
+    };
+    const give = (db) => {
+      if (done.has(db) || db.open === false || db.isOpen === false) return;
+      done.add(db);
+      for (const n of ['date', 'time', 'datetime', 'julianday', 'unixepoch', 'strftime']) db.function(n, { varargs: true, deterministic: true }, follow(n));
+      db.function('current_timestamp', { deterministic: true }, () => sqlNow().slice(0, 19));
+      db.function('current_date', { deterministic: true }, () => sqlNow().slice(0, 10));
+      db.function('current_time', { deterministic: true }, () => sqlNow().slice(11, 19));
+      if (!give.told) { give.told = true; event('sqlite'); }
+    };
+    for (const k of ['prepare', 'exec']) { const o = proto[k]; proto[k] = function (...a) { try { give(this); } catch {} return o.apply(this, a); }; }
+  };
+  { // part of Node since 22.5. Loading it prints a warning that the app did not ask for.
+    const warn = process.emitWarning; process.emitWarning = () => {};
+    try { sqlite(require('node:sqlite').DatabaseSync); } catch {}
+    process.emitWarning = warn;
+  }
+  const isBetterSqlite = (req) => req === 'better-sqlite3' || (typeof req === 'string' && /[\\/]better-sqlite3[\\/]lib[\\/]index\.js$/.test(req));
+
+  // ---- programs that the app starts begin at the simulated moment ----
+  const cp = require('node:child_process');
+  const clockEnv = () => ({ DAY365_START: String(vnow()), DAY365_REAL_START: String(R.now()) });
+  const spawn = cp.ChildProcess.prototype.spawn;
+  cp.ChildProcess.prototype.spawn = function (o, ...a) {
+    if (o && Array.isArray(o.envPairs)) { const c = clockEnv(); o.envPairs = o.envPairs.map((p) => { const k = p.slice(0, p.indexOf('=')); return Object.hasOwn(c, k) ? `${k}=${c[k]}` : p; }); }
+    return spawn.call(this, o, ...a);
+  };
+  for (const k of ['spawnSync', 'execSync', 'execFileSync']) { const o = cp[k]; cp[k] = function (...a) { Object.assign(process.env, clockEnv()); return o.apply(this, a); }; }
+
   const load = Module._load;
-  Module._load = function (req, ...rest) { const m = load.call(this, req, ...rest); if (!m || !Object.hasOwn(patchers, req)) return m; if (swapped.has(m)) return swapped.get(m); try { const w = patchers[req](m) || m; swapped.set(m, w); return w; } catch { return m; } };
+  Module._load = function (req, ...rest) { const m = load.call(this, req, ...rest); if (m && isBetterSqlite(req)) { try { sqlite(m); } catch {} return m; } if (!m || !Object.hasOwn(patchers, req)) return m; if (swapped.has(m)) return swapped.get(m); try { const w = patchers[req](m) || m; swapped.set(m, w); return w; } catch { return m; } };
 
   // ---- fast-forward ----
   // The clock may only jump when the app is truly idle. JavaScript cannot see native work (SQLite, DNS,
@@ -299,7 +349,7 @@ if (addr) {
       await settle();
     }
     frozen = Math.max(frozen, to);
-    skew = frozen - R.now(); seg(R.now(), skew); frozen = null;
+    skew = frozen - R.now(); seg(R.now(), skew); frozen = null; Object.assign(process.env, clockEnv());
     schedule();
     return fired;
   }

@@ -1,7 +1,7 @@
 {
   "name": "day365",
-  "version": "0.1.0",
-  "description": "Fast-forward an app through a year and see what breaks: expiring keys, daylight saving, month-end billing, timers, leaks.",
+  "version": "0.2.0",
+  "description": "Fast-forward a Node or Python app through a year and see what breaks: expiring keys, daylight saving, month-end billing, timers, leaks.",
   "author": {
     "name": "laaielichter"
   },
@@ -12,6 +12,8 @@
     "testing",
     "time-travel",
     "dst",
-    "cron"
+    "cron",
+    "python",
+    "nodejs"
   ]
 }

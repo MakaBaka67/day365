@@ -1,9 +1,11 @@
 # Working on Day365
 
 - `src/preload.cjs` runs inside the user's app and replaces its clocks. No dependencies, and never touch the real folder, the OS clock or the network.
+- `src/python/sitecustomize.py` does the same for Python. Standard library only, Python 3.9 or newer. Time may only jump when `busy()` finds every thread waiting: anything new that can wait needs a `Wait`.
 - `src/runner.mjs` starts the app and moves time. `src/detect.mjs` turns recordings into findings.
 - Run `npm test` before every commit. A new detector needs a test that it finds the bug and a test that a healthy app stays clean. A false alarm is worse than a miss.
 - No runtime dependencies.
+- Release: raise the version in `package.json` and `.claude-plugin/plugin.json`, add a `## <version>` part to `CHANGELOG.md`, merge to `main`. `release.yml` publishes to npm and makes the tag and the GitHub release.
 
 ## Repository rules
 

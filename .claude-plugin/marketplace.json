@@ -7,7 +7,7 @@
     {
       "name": "day365",
       "source": "./",
-      "description": "Fast-forward an app through a year and see what breaks."
+      "description": "Fast-forward a Node or Python app through a year and see what breaks."
     }
   ]
 }
