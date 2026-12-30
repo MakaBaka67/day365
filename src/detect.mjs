@@ -1,7 +1,6 @@
 const DAY = 864e5;
 const sig = (l) => l.replace(/\x1b\[[0-9;]*m/g, '').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '#').replace(/\b[0-9a-f]{12,}\b/gi, '#').replace(/\d+/g, '#').trim().slice(0, 160);
 const bad = /\b(error|exception|fatal|unhandled|failed|failure|expired|invalid|cannot|ECONN\w*|ENO\w+|E[A-Z]{4,}|RangeError|TypeError)\b/i;
-/** The first line of the app itself in a stack trace, as file:line. */
 /** "at x (file:line:column)" -> "file:line" */
 function ending(where) {
   const p = (where ?? '').split(/[\s()]/).filter(Boolean).at(-1)?.split(':') ?? [], number = (x) => x !== '' && Number.isInteger(+x);
@@ -9,6 +8,7 @@ function ending(where) {
   return p.length > 1 && number(p.at(-1)) ? p.join(':') : undefined;
 }
 
+/** The first line of the app itself in a stack trace, as file:line. */
 export function place(lines, work) {
   const roots = [work, work?.replace(/\\/g, '/')].filter(Boolean); let py = null;
   for (const l of lines) {
