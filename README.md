@@ -4,7 +4,7 @@
 
 <h1 align="center">Day365</h1>
 
-<p align="center"><b>Fast-forward your Node or Python app through a year and see what breaks.</b><br>For developers and their coding agents. No code changes, no account, no dependencies.</p>
+<p align="center"><b>Fast-forward your Node or Python app through a year and see what breaks.</b><br>For coding agents and developers. MCP server included. No code changes, no account, no dependencies.</p>
 
 <p align="center">
   <a href="https://github.com/laaielichter/day365/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://github.com/laaielichter/day365/actions/workflows/ci.yml/badge.svg?branch=main&event=push" alt="Tests"></a>
@@ -36,6 +36,57 @@ A small shop with four planted bugs. A normal test passes. A year does not:
                                no report was made last night
   day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
 ```
+
+## For coding agents
+
+An agent tests what works now and calls it done. Day365 gives it a clock it can turn:
+
+1. **Scan.** Lists every line that depends on time, with what goes wrong and when.
+2. **Travel.** Opens the app and jumps to 28 March, a month end or 29 February. Every timer and cron job in between really runs.
+3. **Run the year.** Each finding has the day, the line of code, a hint and a command that checks the fix in less time.
+
+Claude Code gets the tools and the skill in one go:
+
+```
+/plugin marketplace add laaielichter/day365
+/plugin install day365@day365
+```
+
+Codex:
+
+```
+codex mcp add day365 -- npx -y day365 mcp
+```
+
+Cursor, Gemini CLI, Windsurf, Cline and every other client with an `mcpServers` file:
+
+```json
+{ "mcpServers": { "day365": { "command": "npx", "args": ["-y", "day365", "mcp"] } } }
+```
+
+VS Code uses the same in `.vscode/mcp.json`, with `servers` instead of `mcpServers`.
+
+| Tool | What it does |
+| --- | --- |
+| `scan` | finds time bugs in JavaScript, TypeScript, Python and SQL without running anything |
+| `open_app` | starts the app in a copy of its folder, on a date you choose |
+| `travel` | moves the clock by `31d` or `1mo`, or to a date, `dst`, `month-end`, `new-year` or `leap-day`, and stops at the first problem |
+| `request` | sends a request at that moment, with cookies that expire on simulated time |
+| `logs`, `close_app` | shows what the app printed, and stops it |
+| `run_year`, `wait` | runs the full check, and hands over long runs before a client gives up |
+
+An agent that only has a shell can do the same:
+
+```
+npx day365 scan
+npx day365 open --start 2027-01-31T12:00 -- node server.js
+npx day365 request POST /signup
+npx day365 travel 1mo
+npx day365 request /invoices
+npx day365 close
+```
+
+These commands answer in JSON, and so does a full run with `--json`. The exit code is 0 when nothing broke, 1 when something did and 2 when it could not run. The [skill](skills/day365/SKILL.md) is plain text that any agent can follow.
 
 ## It finds real bugs
 
@@ -100,18 +151,6 @@ export const promises = {
 };
 ```
 
-## For coding agents
-
-An agent tests what works now and calls it done. The skill in this repo teaches it to look for everything that depends on time, write the promises, run the year and fix what breaks.
-
-Claude Code:
-
-```
-/plugin marketplace add laaielichter/day365
-/plugin install day365@day365
-```
-
-Any other agent can follow [`skills/day365/SKILL.md`](skills/day365/SKILL.md). Add `--json` for machine-readable output. The exit code is 0 when nothing broke, 1 when something did and 2 when it could not run.
 
 ## How it works
 
@@ -133,12 +172,17 @@ The app runs in a copy of its folder and its Node or Python code cannot reach ot
 
 ## How it compares
 
-| | Whole app | Real async work | Finds the bug for you |
-| --- | --- | --- | --- |
-| Fake timers in a test framework | no | no | no |
-| [libfaketime](https://github.com/wolfcw/libfaketime) | yes | yes | no |
-| [ChronoWarp](https://github.com/md1qamar/chronowarp) | yes | yes | no, you move the clock and look |
-| Day365 | Node and Python | yes | yes |
+Other tools change what time it is. Then you still have to know what to look for.
+
+| | Runs the whole app, unchanged | Jobs and timers in between run | Database follows | Finds the bug for you | Made for agents |
+| --- | --- | --- | --- | --- | --- |
+| [freezegun](https://github.com/spulec/freezegun), [time-machine](https://github.com/adamchainz/time-machine), [mockdate](https://github.com/boblauer/MockDate) | no, inside a test | no | no | no | no |
+| [Sinon](https://github.com/sinonjs/fake-timers), Jest and Vitest fake timers | no, inside a test | yes, without real I/O | no | no | no |
+| [libfaketime](https://github.com/wolfcw/libfaketime) | yes | only at the speed you set | if you set it up there too | no | no |
+| [Chrono Mock](https://github.com/donislawdev/ChronoMock) | yes, on Windows | sped up, at most a day a minute | no | no | JSON output |
+| Day365 | yes, Node and Python | yes | PostgreSQL, MySQL, MariaDB, SQLite | yes | yes, MCP, skill and JSON |
+
+Need one function on a fixed date? Use the tools for tests: they are smaller and faster. Another language than Node or Python? Use libfaketime.
 
 ## Help
 

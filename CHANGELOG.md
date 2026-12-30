@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+Made for coding agents of every kind.
+
+- **MCP server.** `npx day365 mcp` works in Claude Code, Codex, Cursor, Gemini CLI, VS Code and every other MCP client. The Claude Code plugin starts it by itself.
+- **Live time travel.** Open an app, send a request, jump to `1mo`, `dst`, `month-end`, `new-year` or `leap-day`, look, and go on. Every job in between really runs, and the clock stops at the first problem. In MCP, or from a shell with `open`, `travel`, `request`, `logs` and `close`.
+- **`day365 scan`** lists the lines that depend on time in JavaScript, TypeScript, Python and SQL, with what goes wrong and what to test. It runs nothing.
+- **Findings say what to do.** Each one has the line of code, a hint and a `recheck` command that runs only as many days as needed. Values that look secret are left out of that command.
+- An app is now always stopped together with everything it started, also when Day365 itself is killed.
+
 ## 0.3.0
 
 - **PostgreSQL, MySQL and MariaDB on simulated time.** `--postgres` and `--mysql` give the app an empty database in Docker that follows the simulated year: `NOW()`, `CURRENT_TIMESTAMP`, default values, all of it. It is gone afterwards and your own database is not touched. Works for Node and Python.
