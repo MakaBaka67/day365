@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run } from '../src/runner.mjs';
+import { report } from '../src/report.mjs';
 
 const help = `day365: fast-forward your Node or Python app through a year and see what breaks.
 
@@ -10,6 +11,20 @@ const help = `day365: fast-forward your Node or Python app through a year and se
   day365 [options] -- python app.py
   day365 demo         see it work on a small shop with four planted bugs
   day365 init         write a day365.scenario.mjs to fill in
+  day365 scan [dir]   list what depends on time in the source code
+  day365 mcp          MCP server for coding agents
+
+Travel with one app that stays open. Every command answers in JSON:
+  day365 open [options] -- node server.js
+  day365 travel 31d                    or 6h, 2w, 1mo, 1y, 2027-03-28T01:30,
+                                       dst, month-end, new-year, leap-day
+         --watch <path>  visit it after every step   --step 1h  smaller steps
+         --keep-going    do not stop at the first problem
+  day365 request [METHOD] <path> [body]
+  day365 logs [text]
+  day365 close
+
+Options:
 
   --probe <path>      page to visit every simulated day (repeatable, default /)
   --scenario <file>   daily user actions and promises to check
@@ -36,12 +51,50 @@ const argv = process.argv.slice(2), cut = argv.indexOf('--'), own = cut < 0 ? ar
 const o = { cwd: process.cwd(), command, probes: [], env: {}, allowNet: [], tz: Intl.DateTimeFormat().resolvedOptions().timeZone };
 const fail = (m) => { console.error(`day365: ${m}`); process.exit(2); };
 let json = false;
+process.on('SIGINT', () => process.exit(130)); process.on('SIGTERM', () => process.exit(143)); process.on('SIGHUP', () => process.exit(129)); // and the app goes along
 const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 if (own[0] === 'init') {
   if (fs.existsSync('day365.scenario.mjs')) fail('day365.scenario.mjs already exists');
   fs.copyFileSync(here('../src/template.mjs'), 'day365.scenario.mjs');
   console.log('Wrote day365.scenario.mjs. Fill in what your users do, then run: npx day365 -- node server.js (or python app.py)');
   process.exit(0);
+}
+const say = (v) => console.log(JSON.stringify(v, null, 2));
+const live = async (tool, args) => { try { say(await (await import('../src/live.mjs')).command(tool, args)); process.exit(0); } catch (e) { fail(e.message); } };
+const opening = own[0] === 'open';
+if (opening) own.shift();
+else if (own[0] === 'mcp') { (await import('../src/mcp.mjs')).serve(); await new Promise(() => {}); }
+else if (own[0] === 'keep') { process.removeAllListeners('SIGTERM'); process.removeAllListeners('SIGINT'); process.removeAllListeners('SIGHUP'); (await import('../src/live.mjs')).keep(); await new Promise(() => {}); }
+else if (own[0] === 'close') await live('close_app', {});
+else if (own[0] === 'logs') await live('logs', own[1] ? { find: own.slice(1).join(' ') } : {});
+else if (own[0] === 'request') {
+  const a = own.slice(1), method = /^[a-z]+$/i.test(a[0] ?? '') ? a.shift() : undefined, [where, text] = a;
+  if (!where) fail('request needs a path, such as: day365 request POST /login \'{"user":"a"}\'');
+  let body = text; try { body = JSON.parse(text); if (typeof body !== 'object') body = text; } catch {}
+  await live('request', { path: where, ...(method ? { method } : {}), ...(text === undefined ? {} : { body }) });
+} else if (own[0] === 'travel') {
+  const a = {}, rest = own.slice(1);
+  for (let i = 0; i < rest.length; i++) {
+    if (rest[i] === '--watch') (a.watch ??= []).push(rest[++i] ?? fail('--watch needs a path'));
+    else if (rest[i] === '--step') a.step = rest[++i] ?? fail('--step needs a length of time');
+    else if (rest[i] === '--keep-going') a.stop_at_problem = false;
+    else if (rest[i].startsWith('--') || a.by || a.to) fail(`travel does not know ${rest[i]}`);
+    else a[/^\+?\s*[\d.]+\s*[a-z]+$/i.test(rest[i]) ? 'by' : 'to'] = rest[i];
+  }
+  if (!a.by && !a.to) fail('travel needs a length of time or a date, such as: day365 travel 31d');
+  await live('travel', a);
+} else if (own[0] === 'scan') {
+  const { scan } = await import('../src/scan.mjs'), dir = own.slice(1).find((x) => !x.startsWith('--')) ?? '.';
+  let r; try { r = scan(dir); } catch (e) { fail(e.message); }
+  if (own.includes('--json')) say(r);
+  else {
+    const c = (n, s) => (process.stdout.isTTY ? `\x1b[${n}m${s}\x1b[0m` : s), n = (x, w) => `${x} ${w}${x === 1 ? '' : 's'}`, mark = { bug: c(31, 'BUG '), risk: c(33, 'RISK'), ask: c(36, 'ASK ') };
+    console.log(`\n  Read ${n(r.files, 'file')}: ${n(r.count.bug, 'bug')}, ${n(r.count.risk, 'risk')}, ${n(r.count.ask, 'promise')} about time\n`);
+    for (const f of r.found) console.log(`  ${mark[f.level]}  ${f.where}\n        ${f.code}\n        ${f.why}\n        To test: ${f.promise}.\n`);
+    if (r.more) console.log(`  And ${r.more} more. Scan a smaller folder to see them.\n`);
+    if (r.start) console.log(`  Next: ${r.start}\n`);
+  }
+  process.exit(r.count.bug ? 1 : 0);
 }
 if (own[0] === 'demo') {
   own.shift();
@@ -68,22 +121,25 @@ for (let i = 0; i < own.length; i++) {
   else fail(`unknown option ${a}. Try --help`);
 }
 if (!command.length) { console.log(help); process.exit(2); }
+if (opening) await live('open_app', { command, env: o.env, tz: o.tz, allow_net: o.allowNet, ...Object.fromEntries(['port', 'ready', 'postgres', 'mysql'].filter((k) => o[k] !== undefined).map((k) => [k, o[k]])), ...(o.start === undefined ? {} : { start: new Date(o.start).toISOString() }) });
 if (!o.scenario && fs.existsSync('day365.scenario.mjs')) o.scenario = path.resolve('day365.scenario.mjs');
 if (!o.probes.length && !o.scenario) o.probes.push('/');
 const tty = process.stderr.isTTY && !json;
 o.note = (m) => console.error(`  ${m}`);
 if (tty) o.progress = (d, n, date) => process.stderr.write(`\r  day ${String(d).padStart(3)} of ${n}  ${date.toISOString().slice(0, 10)} `);
 try {
-  const { year, control, findings } = await run(o);
+  const result = await run(o), { year, findings } = result, out = report(result, { ...o, scenario: o.scenario && path.relative(o.cwd, o.scenario) });
   if (tty) process.stderr.write('\r' + ' '.repeat(40) + '\r');
-  const broke = findings.some((f) => f.level === 'break');
-  const blocked = [...new Set(year.events.filter((e) => e.type === 'blocked').map((e) => e.host))];
-  if (json) console.log(JSON.stringify({ ok: !broke, days: year.days, tz: year.tz, requests: year.requests, realSeconds: +(year.realMs / 1000).toFixed(1), blockedHosts: blocked, databaseClockFiles: year.nativeClocks, controlRun: !!control, findings }, null, 2));
+  const broke = !out.ok;
+  const blocked = out.blockedHosts;
+  if (json) say(out);
   else {
     const c = (n, s) => (process.stdout.isTTY ? `\x1b[${n}m${s}\x1b[0m` : s), mark = { break: c(31, 'BREAKS'), warn: c(33, 'WARN  '), info: c(36, 'ASK   ') };
     console.log(`\n  ${year.exited ? year.exited.day : year.days} days in ${(year.realMs / 1000).toFixed(1)} seconds${year.requests ? `, ${year.requests} requests` : ''}, time zone ${year.tz}\n`);
-    for (const f of findings) { console.log(`  day ${String(f.day).padStart(3)}  ${f.date}  ${mark[f.level]}  ${f.title}`); if (f.detail) for (const l of f.detail.split('\n').slice(0, 5)) console.log(`                            ${l}`); }
+    for (const f of findings) { console.log(`  day ${String(f.day).padStart(3)}  ${f.date}  ${mark[f.level]}  ${f.title}`); if (f.detail) for (const l of f.detail.split('\n').slice(0, 5)) console.log(`                            ${l}`); if (f.where && !f.detail?.includes(f.where)) console.log(`                            at ${f.where}`); }
     if (!findings.length) console.log('  Nothing broke.');
+    const first = out.findings.find((f) => f.level === 'break');
+    if (first && own.length && command[0] !== process.execPath) console.log(`\n  Check the first one again in less time:\n    ${first.recheck}`);
     if (blocked.length) console.log(`\n  Blocked outside hosts: ${blocked.join(', ')}`);
     if (year.nativeClocks.length) console.log(`\n  Not simulated: these files ask the database for the time, and it answers with today. For PostgreSQL or MySQL, try --postgres or --mysql.\n    ${year.nativeClocks.join('\n    ')}`);
     if (year.tz === 'UTC') console.log('\n  UTC has no daylight saving. Try --tz Europe/Amsterdam or your users\' zone.');

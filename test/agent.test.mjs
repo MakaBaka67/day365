@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn, spawnSync } from 'node:child_process';
+import { after, moment, show } from '../src/clock.mjs';
+import { scan } from '../src/scan.mjs';
+
+const at = (p) => fileURLToPath(new URL(p, import.meta.url)), bin = at('../bin/day365.mjs'), demo = at('../demo');
+const folder = (files) => { const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'd365-agent-'))); for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); } return d; };
+
+/** An MCP client of a few lines. */
+function client(t) {
+  const p = spawn(process.execPath, [bin, 'mcp'], { stdio: ['pipe', 'pipe', 'inherit'] }), open = new Map(), notes = []; let buf = '', id = 0;
+  p.stdout.setEncoding('utf8'); p.stdout.on('data', (d) => { buf += d; const l = buf.split('\n'); buf = l.pop(); for (const x of l) { const m = JSON.parse(x); if (m.id === undefined) notes.push(m); else { open.get(m.id)?.(m); open.delete(m.id); } } });
+  t.after(() => p.kill());
+  const send = (method, params) => new Promise((ok) => { open.set(++id, ok); p.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`); });
+  const call = async (name, args, meta) => (await send('tools/call', { name, arguments: args, ...(meta ? { _meta: meta } : {}) })).result;
+  return { p, send, call, notes, end: () => new Promise((ok) => { p.on('exit', ok); p.stdin.end(); }) };
+}
+
+test('moments: month ends, clock changes and leap days', () => {
+  const tz = 'Europe/Amsterdam', now = Date.parse('2027-01-31T12:00:00Z'), is = (ms, text) => assert.equal(show(ms, tz), text);
+  is(after(now, '1mo', tz), '2027-02-28T13:00:00+01:00'); is(after(now, '1y', tz), '2028-01-31T13:00:00+01:00'); is(after(now, '90 minutes', tz), '2027-01-31T14:30:00+01:00');
+  is(moment('dst', now, tz), '2027-03-28T01:00:00+01:00'); is(moment('leap-day', now, tz), '2028-02-28T23:00:00+01:00');
+  is(moment('month-end', now, tz), '2027-01-31T23:00:00+01:00'); is(moment('2027-06-01', now, tz), '2027-06-01T00:00:00+02:00');
+  assert.throws(() => moment('dst', now, 'UTC'), /no daylight saving/); assert.throws(() => after(now, 'soon', tz), /not a length of time/);
+});
+
+test('scan finds every planted time bug, and nothing certain in careful code', () => {
+  const found = (d) => scan(d).found.map((f) => `${f.level} ${f.id} ${f.where}`);
+  assert.deepEqual(found(demo).slice(0, 5), ['bug month-overflow shop.cjs:6', 'bug timer-overflow shop.cjs:11', 'risk long-timer shop.cjs:17', 'risk cron-dst shop.cjs:21', 'ask expiry shop.cjs:4']);
+  const bad = folder({ 'requirements.txt': 'fastapi\npsycopg[binary]\n', 'main.py': 'app = FastAPI()\n', 'a.py': 'START = datetime.now()\ndef f(day=date.today()):\n    return day\nnext = d.replace(month=d.month + 1)\nend = d.replace(year=d.year + 1)\nname = d.strftime("%Y-%V")\n', 'b.ts': "cron.schedule('30 2 * * *', run);\ncron.schedule('0 9 31 * *', run);\n" });
+  assert.deepEqual(found(bad), ['bug clock-at-start a.py:2', 'bug month-overflow a.py:4', 'bug leap-day a.py:5', 'bug week-year a.py:6', 'risk clock-at-start a.py:1', 'risk cron-dst b.ts:1', 'risk cron-month-end b.ts:2']);
+  assert.equal(scan(bad).start, 'npx day365 --postgres --port 8000 -- uvicorn main:app --port 8000');
+  const good = folder({ 'a.js': "setTimeout(poll, 30 * 1000);\nconst now = () => new Date();\ncron.schedule('15 9 * * 1', run);\nd.setMonth(3);\n// d.setMonth(d.getMonth() + 1)\n", 'b.py': 'def f(day=None):\n    day = day or date.today()\n    return d.replace(month=1, day=1), d.strftime("%G-W%V")\n' });
+  assert.deepEqual(found(good).filter((f) => !f.startsWith('ask')), []);
+});
+
+test('MCP: an agent proves a time bug by travelling to it', { timeout: 120000 }, async (t) => {
+  const c = client(t);
+  const hi = await c.send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  assert.equal(hi.result.protocolVersion, '2025-06-18'); assert.equal(hi.result.serverInfo.name, 'day365');
+  assert.ok((await c.send('tools/list')).result.tools.every((t) => t.description && t.inputSchema.type === 'object'));
+  const opened = (await c.call('open_app', { command: [process.execPath, 'shop.cjs'], cwd: demo, start: '2027-01-31T12:00', tz: 'Europe/Amsterdam' })).structuredContent;
+  assert.match(opened.now, /^2027-01-31T12:00/);
+  assert.equal((await c.call('request', { path: '/signup', method: 'POST' })).structuredContent.json.id, 1);
+  const early = (await c.call('travel', { by: '1mo' })).structuredContent;
+  assert.equal(early.arrived, false); assert.equal(early.problems[0].kind, 'timer-overflow'); assert.equal(early.problems[0].where, 'shop.cjs:11'); assert.ok(early.problems[0].hint);
+  assert.match((await c.call('travel', { to: 'month-end' })).structuredContent.now, /^2027-01-31T23:00/);
+  assert.match((await c.call('travel', { to: '2027-03-01' })).structuredContent.now, /^2027-03-01T00:00/);
+  assert.deepEqual((await c.call('request', { path: '/invoices' })).structuredContent.json.invoices, [], 'the planted bug: no invoice for February');
+  const stop = (await c.call('travel', { by: '1y', watch: ['/invite'] })).structuredContent;
+  assert.equal(stop.arrived, false); assert.equal(stop.problems[0].kind, 'status'); assert.equal(stop.day, 90);
+  const back = await c.call('travel', { to: '2027-01-01' });
+  assert.equal(back.isError, true); assert.match(back.content[0].text, /cannot go back/);
+  assert.match((await c.call('travel', { until: 'x' })).content[0].text, /has no until/);
+  const copy = opened.copy; assert.ok(fs.existsSync(copy));
+  assert.equal(await c.end(), 0); assert.ok(!fs.existsSync(copy), 'the copy of the app was left behind');
+  await assert.rejects(fetch(opened.url), 'the app was left running');
+});
+
+test('MCP 2026-07-28: no handshake, and a long run is handed over with wait', { timeout: 120000 }, async (t) => {
+  const c = client(t), _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+  const d = (await c.send('server/discover', { _meta })).result;
+  assert.deepEqual(d.supportedVersions, ['2026-07-28']); assert.equal(d.resultType, 'complete'); assert.ok(d.ttlMs && d.cacheScope);
+  assert.equal((await c.send('tools/list', { _meta })).result.resultType, 'complete');
+  assert.equal((await c.send('tools/list', { _meta: { ..._meta, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } })).error.code, -32022);
+  const start = await c.call('run_year', { command: [process.execPath, 'shop.cjs'], cwd: demo, scenario: 'scenario.mjs', probes: ['/invite'], start: '2027-01-01T13:00', tz: 'Europe/Amsterdam', days: 100, wait_seconds: 0 }, { ..._meta, progressToken: 'p' });
+  assert.equal(start.structuredContent.running, true);
+  const r = (await c.call('wait', { id: start.structuredContent.id, wait_seconds: 100 }, { ..._meta, progressToken: 'p' })).structuredContent;
+  assert.equal(r.ok, false); assert.deepEqual(r.findings.map((f) => f.kind).filter((k) => k !== 'log'), ['timer-overflow', 'promise', 'promise', 'status']);
+  for (const f of r.findings) assert.ok(f.hint && f.recheck.includes('--start 2027-01-01T12:00:00.000Z'), JSON.stringify(f));
+  assert.match(r.findings.find((f) => f.kind === 'status').recheck, /^npx day365 --days 93 .*--probe \/invite -- /);
+  assert.ok(c.notes.some((n) => n.params.progressToken === 'p' && /^day \d+ of 100/.test(n.params.message)));
+  await c.end();
+});
+
+test('open, travel, request and close from a shell, with cookies on simulated time', { timeout: 60000 }, () => {
+  const dir = folder({ 'app.cjs': `require('node:http').createServer((q, r) => {
+    if (q.url === '/login') { r.setHeader('set-cookie', 'sid=1; Max-Age=' + 7 * 86400); return r.end('in'); }
+    if (q.url === '/crash') throw new Error('boom');
+    r.statusCode = q.headers.cookie === 'sid=1' ? 200 : 401; r.end(JSON.stringify({ now: new Date() }));
+  }).listen(process.env.PORT);` });
+  const day365 = (...a) => { const r = spawnSync(process.execPath, [bin, ...a], { cwd: dir, encoding: 'utf8' }); return r.status ? r.stderr : JSON.parse(r.stdout); };
+  assert.match(day365('travel', '1d'), /No app is open in this folder/);
+  day365('open', '--ready', '/login', '--start', '2027-01-01', '--', process.execPath, 'app.cjs');
+  assert.match(day365('open', '--ready', '/login', '--', process.execPath, 'app.cjs'), /already open/);
+  day365('request', '/login'); assert.equal(day365('request', '/').status, 200);
+  assert.equal(day365('travel', '6d').arrived, true); assert.equal(day365('request', '/').status, 200);
+  day365('travel', '2d'); assert.equal(day365('request', '/').status, 401, 'the session cookie is a week old');
+  const crash = day365('request', '/crash'); assert.equal(crash.status, 0);
+  assert.match(day365('travel', '1d'), /has stopped/);
+  assert.ok(day365('logs', 'boom').log.length); assert.ok(day365('close').closed);
+  assert.match(day365('logs'), /No app is open/);
+});
+
+test('an app started by a shell is stopped too', { skip: process.platform === 'win32', timeout: 60000 }, async () => {
+  const dir = folder({ 'app.cjs': "console.log('PID ' + process.pid); require('node:http').createServer((q, r) => r.end('ok')).listen(process.env.PORT)" });
+  const pids = (t) => [...t.matchAll(/PID (\d+)/g)].map((m) => +m[1]), alive = (p) => spawnSync('ps', ['-o', 'stat=', '-p', String(p)], { encoding: 'utf8' }).stdout.trim().replace(/^Z.*/, '') !== '';
+  const gone = async (t, when) => { assert.ok(pids(t).length, t); for (let i = 0; i < 100 && pids(t).some(alive); i++) await new Promise((r) => setTimeout(r, 50)); assert.ok(!pids(t).some(alive), `left running after ${when}`); };
+  const done = spawnSync(process.execPath, [bin, '--days', '1', '--verbose', '--', 'sh', '-c', 'true && node app.cjs; true'], { cwd: dir, encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stderr); await gone(done.stderr, 'a run');
+  for (const signal of ['SIGINT', 'SIGKILL']) {
+    const p = spawn(process.execPath, [bin, '--verbose', '--', 'sh', '-c', 'true && node app.cjs; true'], { cwd: dir }); let out = '';
+    p.stderr.on('data', (d) => { out += d; });
+    while (!pids(out).length && p.exitCode === null) await new Promise((r) => setTimeout(r, 20));
+    p.kill(signal);
+    await gone(out, signal);
+  }
+});
+
+test('every file names the same version', () => {
+  const read = (f) => JSON.parse(fs.readFileSync(at(`../${f}`), 'utf8')), p = read('package.json'), s = read('server.json');
+  assert.deepEqual([s.version, s.packages[0].version, read('.claude-plugin/plugin.json').version, s.name], [p.version, p.version, p.version, p.mcpName]);
+  assert.ok(s.description.length <= 100);
+});

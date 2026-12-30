@@ -54,3 +54,28 @@ jobs:
         run: |
           awk -v v="## $VERSION" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Day365 $VERSION" --notes-file "$RUNNER_TEMP/notes.md"
+  # The official MCP Registry. GitHub proves who owns the name, so there is no token.
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Wait for npm, then publish
+        env:
+          SHA256: 1370446bbe74d562608e8005a6ccce02d146a661fbd78674e11cc70b9618d6cf
+        run: |
+          v=$(node -p "require('./package.json').version")
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.modelcontextprotocol.io/v0/servers/io.github.laaielichter%2Fday365/versions/$v")
+          if [ "$code" = 200 ]; then echo "The registry has $v already"; exit 0; fi
+          for i in $(seq 1 30); do npm view "day365@$v" version --prefer-online 2>/dev/null | grep -q . && break; sleep 20; done
+          curl -fsSLo publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.0/mcp-publisher_linux_amd64.tar.gz
+          echo "$SHA256  publisher.tar.gz" | sha256sum --check --strict
+          tar xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

@@ -400,6 +400,7 @@ if (addr) {
   ctl.setEncoding('utf8');
   ctl.on('connect', () => { ctlReady = true; R.write.call(ctl, JSON.stringify({ type: 'hello', pid: process.pid, main: isMainThread, argv: process.argv.slice(1, 3) }) + '\n'); for (const s of backlog.splice(0)) R.write.call(ctl, s); ctl.unref(); });
   ctl.on('error', () => {});
+  ctl.on('close', () => process.exit(1)); // Day365 is gone. An app on a clock that nobody moves must not live on.
   ctl.on('data', async (d) => {
     buf += d; let i;
     while ((i = buf.indexOf('\n')) >= 0) {

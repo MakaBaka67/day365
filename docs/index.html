@@ -81,11 +81,12 @@ dt { font-weight: 700; padding-top: .9rem; border-top: 1.5px solid var(--rule); 
 dd { margin: .15rem 0 .9rem; max-width: 42rem; }
 .agents { background: var(--ink); color: #fff; border: 0; }
 .agents pre { background: #fff; color: var(--ink); }
+.tools { margin-top: 3rem; grid-template-columns: 1fr 1fr; gap: 2rem; }
 footer { background: var(--planner); padding-block: 2.5rem; font-weight: 500; }
 footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content: space-between; }
 
 @media (max-width: 820px) {
-  .split, .steps { grid-template-columns: 1fr; gap: 2rem; }
+  .split, .steps, .tools { grid-template-columns: 1fr; gap: 2rem; }
   .found { grid-template-columns: 1fr 1fr; min-height: 17rem; }
   main section { padding-block: 3.5rem; }
 }
@@ -108,7 +109,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
   <div class="wrap">
     <nav class="bar" aria-label="Main"><a class="name" href="#">Day365</a><a href="https://github.com/laaielichter/day365">GitHub</a></nav>
     <h1>Your app works today. Will it work on day 365?</h1>
-    <p class="lead">Day365 runs your Node or Python app through a whole year in seconds to minutes and shows you the day it breaks.</p>
+    <p class="lead">Day365 runs your Node or Python app through a whole year in seconds to minutes and shows you, or your coding agent, the day it breaks.</p>
     <div class="cmd"><code id="cmd">npx day365 demo</code><button type="button" id="copy">Copy</button></div>
     <div class="planner" id="planner" role="group" aria-label="The year 2027 in the demo app"></div>
     <div class="play"><button type="button" id="play">Play the year</button><output id="where" aria-live="off">1 January 2027</output></div>
@@ -127,6 +128,37 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       <figure class="strip"><figcaption>Version 2.5.13, first 20 days</figcaption><div id="before"></div></figure>
       <figure class="strip"><figcaption>Same app with a two-line fix</figcaption><div id="after"></div></figure>
       <p>Filled days: maintenance started. Dashed days: it should have.</p>
+    </div>
+  </div></section>
+
+  <section class="agents"><div class="wrap">
+    <h2>Give your coding agent a clock it can turn</h2>
+    <p>An agent tests what works now and calls it done. With the Day365 MCP server it goes to the day your app breaks, sees it happen, fixes it and goes back to check.</p>
+    <ol class="steps">
+      <li><h3>Scan</h3>Every line that depends on time, with what goes wrong and on which day.</li>
+      <li><h3>Travel</h3>Jump to 28 March, a month end or 29 February. Every job in between really runs.</li>
+      <li><h3>Run the year</h3>Each finding has the line of code, a hint and a command that checks the fix.</li>
+    </ol>
+    <div class="split tools">
+<pre><code># Claude Code: tools and skill
+/plugin marketplace add laaielichter/day365
+/plugin install day365@day365
+
+# Codex
+codex mcp add day365 -- npx -y day365 mcp
+
+# Cursor, Gemini CLI and other MCP clients
+{ "mcpServers": { "day365": {
+    "command": "npx",
+    "args": ["-y", "day365", "mcp"] } } }</code></pre>
+<pre><code># Or any agent with a shell
+npx day365 scan
+npx day365 open --start 2027-01-31T12:00 \
+  -- node server.js
+npx day365 request POST /signup
+npx day365 travel 1mo
+npx day365 request /invoices
+npx day365 close</code></pre>
     </div>
   </div></section>
 
@@ -167,27 +199,6 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
       return n === 1 || `got ${n} invoices`;
     },
 };</code></pre>
-    </div>
-  </div></section>
-
-  <section class="agents"><div class="wrap split">
-    <div>
-      <h2>Made for coding agents</h2>
-      <p>An agent tests what works now and calls it done. This skill teaches it to look for everything that depends on time, write the promises, run the year and fix what breaks.</p>
-      <p>The output is plain JSON, so it works with any agent that can run a command.</p>
-    </div>
-    <div>
-<pre><code># Claude Code
-/plugin marketplace add laaielichter/day365
-/plugin install day365@day365
-
-# Any other agent
-npx day365 --json \
-  --tz Europe/Amsterdam -- node server.js
-
-# Python works the same way
-npx day365 --json \
-  --tz Europe/Amsterdam -- python app.py</code></pre>
     </div>
   </div></section>
 

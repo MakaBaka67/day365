@@ -1,6 +1,6 @@
 {
   "name": "day365",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Fast-forward a Node or Python app through a year and see what breaks: expiring keys, daylight saving, month-end billing, timers, leaks.",
   "author": {
     "name": "laaielichter"
@@ -8,7 +8,14 @@
   "homepage": "https://github.com/laaielichter/day365",
   "repository": "https://github.com/laaielichter/day365",
   "license": "MIT",
+  "mcpServers": {
+    "day365": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/bin/day365.mjs", "mcp"]
+    }
+  },
   "keywords": [
+    "mcp",
     "testing",
     "time-travel",
     "dst",

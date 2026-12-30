@@ -774,8 +774,8 @@ def _start(address):
         S.driver = ident(); buf = b''
         while True:
             try: data = S.ctl.recv(65536)
-            except OSError: return
-            if not data: return
+            except OSError: data = b''
+            if not data: os._exit(1)  # Day365 is gone. An app on a clock that nobody moves must not live on.
             buf += data
             while b'\n' in buf:
                 line, buf = buf.split(b'\n', 1); m = json.loads(line); reply = {}

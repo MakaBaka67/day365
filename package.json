@@ -1,7 +1,8 @@
 {
   "name": "day365",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Your app works today. Will it work on day 365? Fast-forward a Node or Python app through a year and see what breaks.",
+  "mcpName": "io.github.laaielichter/day365",
   "type": "module",
   "bin": {
     "day365": "bin/day365.mjs"
@@ -17,7 +18,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/day365.test.mjs test/python.test.mjs",
+    "test": "node --test test/day365.test.mjs test/python.test.mjs test/agent.test.mjs",
     "test:database": "node --test test/database.test.mjs"
   },
   "engines": {
@@ -26,6 +27,9 @@
   "license": "MIT",
   "keywords": [
     "ai-agents",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
     "claude-code",
     "codex",
     "cursor",
