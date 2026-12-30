@@ -113,7 +113,7 @@ export async function simulate(opt, moveTime = true) {
     env: { ...process.env, PORT: String(port), ...env, ...(tz ? { TZ: tz } : {}), NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(PRELOAD)}`.trim(), DAY365_SOCKET: sock,
       PYTHONPATH: [PYTHON, process.env.PYTHONPATH, env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1', DAY365_PYTHON: tcp ? `tcp:${tcp.address().port}` : sock, DAY365_TOKEN: token,
       GUNICORN_CMD_ARGS: `--timeout 0 ${env.GUNICORN_CMD_ARGS ?? process.env.GUNICORN_CMD_ARGS ?? ''}`, // its watchdog would kill a worker whose clock runs ahead
-      DAY365_START: String(start), DAY365_REAL_START: String(began), DAY365_DATABASES: databases.map((d) => d.clockPort).join(','), DAY365_MYSQL: String(databases.find((d) => d.which === 'mysql')?.port ?? ''), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
+      DAY365_START: String(start), DAY365_REAL_START: String(began), DAY365_DATABASES: databases.map((d) => d.clockPort).join(','), DAY365_POSTGRES: String(databases.find((d) => d.which === 'postgres')?.port ?? ''), DAY365_MYSQL: String(databases.find((d) => d.which === 'mysql')?.port ?? ''), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
   });
   child.on('exit', (code, signal) => { exited = { code, signal, day }; });
   child.on('error', (e) => { exited = { code: -1, error: e.message, day }; });

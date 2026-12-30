@@ -269,6 +269,9 @@ def _start(address):
 
     speaks_first = ('3306', os.environ.get('DAY365_MYSQL'))  # MySQL: a new connection waits for its greeting
 
+    says_ready = ('5432', os.environ.get('DAY365_POSTGRES'))  # PostgreSQL: an answer in parts ends with this message
+    postgres = set()
+
     def local(host):
         host = host.decode() if isinstance(host, bytes) else str(host or '')
         return host in ('', 'localhost', '::1', '::', '0.0.0.0', '<broadcast>') or host.startswith(('127.', '::ffff:127.')) or host == _socket.gethostname() or '*' in allowed or host in allowed or names.get(host) in allowed
@@ -293,6 +296,7 @@ def _start(address):
 
         def connect(self, address):
             check(address); client(self)
+            if isinstance(address, tuple) and str(address[1]) in says_ready: postgres.add(id(self))
             if isinstance(address, tuple) and str(address[1]) in speaks_first: waiting[id(self)] = 1
             try: return base.connect(self, address)
             except BlockingIOError: opening(self); raise
@@ -332,7 +336,7 @@ def _start(address):
                 except BlockingIOError: raise
                 except BaseException: waiting.pop(id(self), None); raise
                 finally: receiving.discard(ident())
-                waiting.pop(id(self), None)
+                if not (id(self) in postgres and isinstance(got, bytes) and got and got[-6:-1] != b'Z\0\0\0\x05' and got[:1] not in (b'G', b'W')): waiting.pop(id(self), None)
                 return got
             return recv
 
@@ -341,7 +345,7 @@ def _start(address):
         real_close = C._real_close
 
         def _real_close(self, *a):
-            waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None)
+            waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None); postgres.discard(id(self))
             return real_close(self, *a)
         for fn in (connect, connect_ex, getsockopt, getpeername, sendto, _real_close): setattr(C, fn.__name__, fn)
         for name in ('send', 'sendall'): setattr(C, name, sender(name))
