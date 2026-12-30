@@ -11,14 +11,14 @@ Tests prove that an app works now. Day365 runs it for a simulated year in second
 
 1. Find how the app starts and which port it uses. It must run with plain `node`.
 2. Look for everything that depends on time: `setTimeout`, `setInterval`, cron, `expires`, `Date`, trials, renewals, retention, streaks, reminders.
-3. Run `npx github:laaielichter/day365 init` and fill in `day365.scenario.mjs`:
+3. Run `npx day365 init` and fill in `day365.scenario.mjs`:
    - `setup`: create an account and log in.
    - `day`: what users do on a normal day.
    - `promises`: one rule per thing you found in step 2. Return `true` or a sentence saying what went wrong.
 4. Run it with a time zone that has daylight saving:
 
    ```
-   npx github:laaielichter/day365 --tz Europe/Amsterdam --json -- node server.js
+   npx day365 --tz Europe/Amsterdam --json -- node server.js
    ```
 
 5. For every `break`, read the code and find the cause before you change anything. Fix it and run again. The finding must be gone and nothing new may appear.

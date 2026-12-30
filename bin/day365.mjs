@@ -35,7 +35,7 @@ const here = (p) => fileURLToPath(new URL(p, import.meta.url));
 if (own[0] === 'init') {
   if (fs.existsSync('day365.scenario.mjs')) fail('day365.scenario.mjs already exists');
   fs.copyFileSync(here('../src/template.mjs'), 'day365.scenario.mjs');
-  console.log('Wrote day365.scenario.mjs. Fill in what your users do, then run: day365 -- node server.js');
+  console.log('Wrote day365.scenario.mjs. Fill in what your users do, then run: npx day365 -- node server.js');
   process.exit(0);
 }
 if (own[0] === 'demo') {

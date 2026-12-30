@@ -18,7 +18,7 @@ Tests check that your app works now. Keys expire in 90 days, clocks change in Ma
 ## Try it
 
 ```
-npx github:laaielichter/day365 demo
+npx day365 demo
 ```
 
 A small shop with four planted bugs. A normal test passes. A year does not:
@@ -49,7 +49,7 @@ A small shop with four planted bugs. A normal test passes. A year does not:
 ## Use it on your app
 
 ```
-npx github:laaielichter/day365 --tz Europe/Amsterdam -- node server.js
+npx day365 --tz Europe/Amsterdam -- node server.js
 ```
 
 Your app must listen on `$PORT`, or pass `--port 3000`. Pick a time zone with daylight saving. Without any setup Day365 looks for:
@@ -62,7 +62,7 @@ Your app must listen on `$PORT`, or pass `--port 3000`. Pick a time zone with da
 
 ### Add promises
 
-A promise is something that must stay true every day of the year. `npx github:laaielichter/day365 init` writes a file to fill in:
+A promise is something that must stay true every day of the year. `npx day365 init` writes a file to fill in:
 
 ```js
 // day365.scenario.mjs

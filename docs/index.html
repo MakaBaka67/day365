@@ -109,7 +109,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
     <nav class="bar" aria-label="Main"><a class="name" href="#">Day365</a><a href="https://github.com/laaielichter/day365">GitHub</a></nav>
     <h1>Your app works today. Will it work on day 365?</h1>
     <p class="lead">Day365 runs your Node app through a whole year in seconds to minutes and shows you the day it breaks.</p>
-    <div class="cmd"><code id="cmd">npx github:laaielichter/day365 demo</code><button type="button" id="copy">Copy</button></div>
+    <div class="cmd"><code id="cmd">npx day365 demo</code><button type="button" id="copy">Copy</button></div>
     <div class="planner" id="planner" role="group" aria-label="The year 2027 in the demo app"></div>
     <div class="play"><button type="button" id="play">Play the year</button><output id="where" aria-live="off">1 January 2027</output></div>
     <ol class="found" id="found" aria-label="What broke in the demo"></ol>
@@ -169,7 +169,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
 /plugin install day365@day365
 
 # Any other agent
-npx github:laaielichter/day365 --json \
+npx day365 --json \
   --tz Europe/Amsterdam -- node server.js</code></pre>
     </div>
   </div></section>

@@ -3,7 +3,7 @@
 //
 //   git clone --depth 1 --branch 2.5.13 https://github.com/louislam/uptime-kuma && cd uptime-kuma
 //   npm install && mkdir -p dist && echo '<html></html>' > dist/index.html
-//   day365 --days 20 --start 2027-01-04T12:00:00Z --tz UTC --port 3001 \
+//   npx day365 --days 20 --start 2027-01-04T12:00:00Z --tz UTC --port 3001 \
 //     --env UPTIME_KUMA_DB_TYPE=sqlite --scenario ../day365/examples/uptime-kuma.mjs -- node server/server.js
 //
 // Needs socket.io-client next to this file: npm install --no-save socket.io-client
