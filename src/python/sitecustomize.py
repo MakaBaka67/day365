@@ -267,6 +267,11 @@ def _start(address):
     allowed = set(filter(None, os.environ.get('DAY365_ALLOW_NET', '').split(',')))
     waiting, clients, receiving, blocked, names = {}, {}, set(), set(), {}
 
+    speaks_first = ('3306', os.environ.get('DAY365_MYSQL'))  # MySQL: a new connection waits for its greeting
+
+    says_ready = ('5432', os.environ.get('DAY365_POSTGRES'))  # PostgreSQL: an answer in parts ends with this message
+    postgres = set()
+
     def local(host):
         host = host.decode() if isinstance(host, bytes) else str(host or '')
         return host in ('', 'localhost', '::1', '::', '0.0.0.0', '<broadcast>') or host.startswith(('127.', '::ffff:127.')) or host == _socket.gethostname() or '*' in allowed or host in allowed or names.get(host) in allowed
@@ -291,13 +296,17 @@ def _start(address):
 
         def connect(self, address):
             check(address); client(self)
+            if isinstance(address, tuple) and str(address[1]) in says_ready: postgres.add(id(self))
+            if isinstance(address, tuple) and str(address[1]) in speaks_first: waiting[id(self)] = 1
             try: return base.connect(self, address)
             except BlockingIOError: opening(self); raise
 
         def connect_ex(self, address):
             try: check(address)
             except OSError as e: return e.errno
-            client(self); result = base.connect_ex(self, address)
+            client(self)
+            if isinstance(address, tuple) and str(address[1]) in speaks_first: waiting[id(self)] = 1
+            result = base.connect_ex(self, address)
             if result in (errno.EINPROGRESS, errno.EWOULDBLOCK, getattr(errno, 'WSAEWOULDBLOCK', -1)): opening(self)
             return result
 
@@ -327,7 +336,7 @@ def _start(address):
                 except BlockingIOError: raise
                 except BaseException: waiting.pop(id(self), None); raise
                 finally: receiving.discard(ident())
-                waiting.pop(id(self), None)
+                if not (id(self) in postgres and isinstance(got, bytes) and got and got[-6:-1] != b'Z\0\0\0\x05' and got[:1] not in (b'G', b'W')): waiting.pop(id(self), None)
                 return got
             return recv
 
@@ -336,7 +345,7 @@ def _start(address):
         real_close = C._real_close
 
         def _real_close(self, *a):
-            waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None)
+            waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None); postgres.discard(id(self))
             return real_close(self, *a)
         for fn in (connect, connect_ex, getsockopt, getpeername, sendto, _real_close): setattr(C, fn.__name__, fn)
         for name in ('send', 'sendall'): setattr(C, name, sender(name))
@@ -444,6 +453,23 @@ def _start(address):
                 if rec.done: bell.drain()
                 return a, b, c
         m.select = select
+
+    def patch_psycopg(m):  # sends its queries in C and then watches the socket, so nobody sees that it waits for a reply
+        def held(original):
+            def wait(*a, **k):
+                key = object(); waiting[key] = 1
+                try: return original(*a, **k)
+                finally: waiting.pop(key, None)
+            return wait
+        for name in ('wait', 'wait_selector', 'wait_select'):
+            if hasattr(m, name): setattr(m, name, held(getattr(m, name)))
+        original = m.wait_async
+
+        async def wait_async(*a, **k):
+            key = object(); waiting[key] = 1
+            try: return await original(*a, **k)
+            finally: waiting.pop(key, None)
+        m.wait_async = wait_async
 
     # ---- asyncio ----
     loops = {}
@@ -610,10 +636,10 @@ def _start(address):
     patches = {
         'queue': patch_queue, 'selectors': patch_selectors, 'select': patch_select, 'socket': patch_socket, 'subprocess': patch_subprocess,
         'asyncio.base_events': patch_loop, 'asyncio.windows_events': patch_proactor, 'sqlite3.dbapi2': patch_sqlite,
-        'apscheduler.executors.base': patch_apscheduler, 'schedule': patch_schedule, 'celery.beat': patch_beat,
+        'apscheduler.executors.base': patch_apscheduler, 'schedule': patch_schedule, 'celery.beat': patch_beat, 'psycopg.waiting': patch_psycopg,
     }
 
-    extras = ('schedule', 'apscheduler.executors.base', 'celery.beat', 'sqlite3.dbapi2')
+    extras = ('schedule', 'psycopg.waiting', 'apscheduler.executors.base', 'celery.beat', 'sqlite3.dbapi2')
 
     class Finder:  # patches a module right after it is loaded
         @staticmethod
@@ -700,6 +726,20 @@ def _start(address):
                 waiting.clear(); children.clear()
                 return
 
+    # A jump of this clock is a jump for the databases too, before the app does anything with it.
+    databases = []
+
+    def tell_databases():
+        if not databases:
+            for port in filter(None, os.environ.get('DAY365_DATABASES', '').split(',')):
+                s = _socket.socket(_socket.AF_INET, _socket.SOCK_STREAM); databases.append(s)
+                s.connect(('127.0.0.1', int(port))); s.setsockopt(_socket.IPPROTO_TCP, _socket.TCP_NODELAY, 1)
+        for s in databases:
+            try:
+                s.sendall(b'%d\n' % ((S.frozen - now_ns()) // 10**6))
+                while not (s.recv(64) or b'\n').endswith(b'\n'): pass
+            except OSError: pass  # it stopped; the runner sees that too
+
     def advance(to):
         S.frozen = vnow()
         settle(to)
@@ -711,10 +751,10 @@ def _start(address):
             if at - S.frozen > 120 * MINUTE or (S.wrote and S.pauses > 0): S.pauses -= S.wrote; sleep(0.005)
             S.wrote = False
             S.frozen = max(S.frozen, at)
-            t = now_ns(); seg(t, S.frozen - t)
+            t = now_ns(); seg(t, S.frozen - t); tell_databases()
             while S.heap and S.heap[0][0] <= S.frozen: heapq.heappop(S.heap)[2].wake()
             settle(to)
-        S.frozen = max(S.frozen, to)
+        S.frozen = max(S.frozen, to); tell_databases()
         t = now_ns(); S.skew = S.frozen - t; seg(t, S.skew)
         S.frozen = None
         pass_clock(os.environ)
@@ -759,7 +799,7 @@ def _start(address):
         nonlocal kick, sending
         if S.frozen is not None: S.skew, S.frozen = S.frozen - now_ns(), None
         S.waits, S.heap, S.starting = {}, [], 0
-        waiting.clear(); receiving.clear(); children.clear(); learned.clear(); jobs.clear()
+        waiting.clear(); receiving.clear(); children.clear(); learned.clear(); jobs.clear(); databases.clear()
         kick = new_lock(); kick.acquire(); sending = new_lock()
         try: attach()
         except OSError: pass

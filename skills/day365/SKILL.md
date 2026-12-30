@@ -24,6 +24,8 @@ Tests prove that an app works now. Day365 runs it for a simulated year in second
 
    FastAPI: `--port 8000 -- uvicorn main:app --port 8000`.
 
+   Does the app use PostgreSQL, MySQL or MariaDB, and is Docker there? Add `--postgres` or `--mysql` (or `--mysql=mariadb:11`). The app gets an empty database on simulated time, in `DATABASE_URL`, `DB_*` and `PG*` or `MYSQL_*`. Create the tables first: `-- sh -c "npm run migrate && node server.js"`. For another form of address: `--env "DB=postgresql+asyncpg://{postgres}"`.
+
 5. For every `break`, read the code and find the cause before you change anything. Fix it and run again. The finding must be gone and nothing new may appear.
 6. Tell the user the day, the cause and the fix in plain words. Also report `databaseClockFiles` and `blockedHosts`: those parts were not simulated.
 
@@ -35,8 +37,8 @@ Tests prove that an app works now. Day365 runs it for a simulated year in second
 
 ## Limits
 
-- Node and Python apps only. SQLite sees the simulated date. PostgreSQL and MySQL answer with the real one.
+- Node and Python apps only. SQLite sees the simulated date. PostgreSQL and MySQL do so only with `--postgres` or `--mysql`; otherwise they answer with the real one.
 - Python: gevent, eventlet and Celery worker countdowns do not follow the simulated clock. Celery beat does.
-- The app runs in a copy of the folder and cannot reach the internet. A database on this machine is still the real one: point the app at a test database first.
+- The app runs in a copy of the folder and cannot reach the internet. A database on this machine is still the real one: use `--postgres` or `--mysql`, or point the app at a test database first.
 - Never use `--in-place` or `--allow-net` unless the user asks for it.
 - Levels: `break` is wrong, `warn` deserves a look, `info` is a question for the user.

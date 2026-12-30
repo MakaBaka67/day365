@@ -148,6 +148,7 @@ footer .wrap { display: flex; flex-wrap: wrap; gap: .75rem 2rem; justify-content
     <dl>
       <dt>Node 20 and newer</dt><dd>Every timer, <code>node-cron</code>, <code>croner</code> and <code>node-schedule</code>. SQLite through <code>node:sqlite</code> and <code>better-sqlite3</code>.</dd>
       <dt>Python 3.9 and newer</dt><dd>Threads and asyncio, Flask, FastAPI and Gunicorn. APScheduler, <code>schedule</code> and Celery beat. SQLite.</dd>
+      <dt>PostgreSQL, MySQL and MariaDB</dt><dd>Add <code>--postgres</code> or <code>--mysql</code> and your app gets an empty database that lives in the simulated year. It runs in Docker and is gone afterwards.</dd>
     </dl>
   </div></section>
 
@@ -194,8 +195,8 @@ npx day365 --json \
     <h2>What it cannot do yet</h2>
     <dl>
       <dt>Only Node and Python</dt><dd>Node 20 or newer, Python 3.9 or newer. Apps on gevent or eventlet keep the real clock.</dd>
-      <dt>PostgreSQL and MySQL keep their own clock</dt><dd>SQLite sees the simulated date. The other two answer with the real one. Day365 lists the files where it sees this.</dd>
-      <dt>Outside services are blocked</dt><dd>A year of real emails or payments would be a disaster, so the app can only reach your own machine. A database on that machine is still the real one: use a test database.</dd>
+      <dt>Your own PostgreSQL or MySQL keeps its own clock</dt><dd>Only the database that Day365 starts for you follows the simulated year, and that needs Docker.</dd>
+      <dt>Outside services are blocked</dt><dd>A year of real emails or payments would be a disaster, so the app can only reach your own machine. Your own database on that machine is still the real one: use a test database, or let Day365 start one.</dd>
       <dt>Timers shorter than a minute run once a minute</dt><dd>That keeps a year short. Races within a second need another tool.</dd>
     </dl>
   </div></section>

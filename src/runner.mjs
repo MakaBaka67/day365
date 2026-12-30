@@ -6,6 +6,7 @@ import http from 'node:http';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { startDatabase } from './database/index.mjs';
 
 const DAY = 864e5;
 const PRELOAD = fileURLToPath(new URL('./preload.cjs', import.meta.url));
@@ -79,7 +80,7 @@ function otherDatabase(dir) {
 export async function simulate(opt, moveTime = true) {
   // Windows cannot give Python a time zone by name, so there it keeps the zone of the computer.
   const winPython = process.platform === 'win32' && /(^|[\\/])(py|python[\d.]*|uv|uvx|flask|uvicorn|fastapi|hypercorn|waitress-serve|django-admin|celery)(\.exe)?$/i.test(opt.command[0]);
-  const { command, days = 365, probes = [], env = {}, log = () => {} } = opt;
+  const { command, days = 365, probes = [], log = () => {} } = opt;
   const tz = winPython ? Intl.DateTimeFormat().resolvedOptions().timeZone : opt.tz;
   const start = opt.start ?? Date.now(), token = randomUUID();
   const work = opt.inPlace ? opt.cwd : sandbox(opt.cwd);
@@ -99,12 +100,20 @@ export async function simulate(opt, moveTime = true) {
   const tcp = process.platform === 'win32' ? net.createServer((c) => serve(c, true)) : null;
   if (tcp) await new Promise((ok, no) => { tcp.on('error', no); tcp.listen(0, '127.0.0.1', ok); });
 
+  const databases = [];
+  const forget = () => { server.close(); tcp?.close(); try { fs.unlinkSync(sock); } catch {} if (!opt.inPlace && !opt.keep) fs.rmSync(work, { recursive: true, force: true }); };
+  try { for (const k of ['mysql', 'postgres']) if (opt[k]) databases.push(await startDatabase(k, opt[k], start - Date.now(), opt.note)); } catch (e) { await Promise.all(databases.map((d) => d.stop())); forget(); throw e; }
+  // {postgres} and {mysql} in --env stand for user:password@host:port/name
+  const env = { ...Object.assign({}, ...databases.map((d) => d.env)), ...Object.fromEntries(Object.entries(opt.env || {}).map(([k, v]) => [k, databases.reduce((t, d) => t.replaceAll(`{${d.which}}`, d.address), String(v))])) };
+  const began = Date.now(); // the app and its databases start at the same simulated moment
+  await Promise.all(databases.map((d) => d.set(start - began)));
+
   const child = spawn(command[0], command.slice(1), {
     cwd: work, stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...process.env, PORT: String(port), ...env, ...(tz ? { TZ: tz } : {}), NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${JSON.stringify(PRELOAD)}`.trim(), DAY365_SOCKET: sock,
       PYTHONPATH: [PYTHON, process.env.PYTHONPATH, env.PYTHONPATH].filter(Boolean).join(path.delimiter), PYTHONUNBUFFERED: '1', DAY365_PYTHON: tcp ? `tcp:${tcp.address().port}` : sock, DAY365_TOKEN: token,
       GUNICORN_CMD_ARGS: `--timeout 0 ${env.GUNICORN_CMD_ARGS ?? process.env.GUNICORN_CMD_ARGS ?? ''}`, // its watchdog would kill a worker whose clock runs ahead
-      DAY365_START: String(start), DAY365_REAL_START: String(Date.now()), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
+      DAY365_START: String(start), DAY365_REAL_START: String(began), DAY365_DATABASES: databases.map((d) => d.clockPort).join(','), DAY365_POSTGRES: String(databases.find((d) => d.which === 'postgres')?.port ?? ''), DAY365_MYSQL: String(databases.find((d) => d.which === 'mysql')?.port ?? ''), DAY365_ALLOW_NET: (opt.allowNet || []).join(',') },
   });
   child.on('exit', (code, signal) => { exited = { code, signal, day }; });
   child.on('error', (e) => { exited = { code: -1, error: e.message, day }; });
@@ -113,7 +122,7 @@ export async function simulate(opt, moveTime = true) {
 
   const raw = requester(port);
   const request = async (...a) => { rec.requests++; return raw(...a); };
-  const cleanup = async () => { if (!exited) { child.kill('SIGTERM'); await Promise.race([new Promise((r) => child.on('exit', r)), new Promise((r) => setTimeout(r, 3000))]); if (!exited) child.kill('SIGKILL'); } server.close(); tcp?.close(); for (const c of procs.keys()) c.destroy(); try { fs.unlinkSync(sock); } catch {} if (!opt.inPlace && !opt.keep) fs.rmSync(work, { recursive: true, force: true }); };
+  const cleanup = async () => { if (!exited) { child.kill('SIGTERM'); await Promise.race([new Promise((r) => child.on('exit', r)), new Promise((r) => setTimeout(r, 3000))]); if (!exited) child.kill('SIGKILL'); } for (const c of procs.keys()) c.destroy(); await Promise.all(databases.map((d) => d.stop())); forget(); };
 
   try {
     rec.nativeClocks = nativeClocks(work);
@@ -135,12 +144,14 @@ export async function simulate(opt, moveTime = true) {
       if (day % sampleEvery === 0 || day === days) { const st = (await call({ cmd: 'stats', gc: true })).filter(Boolean); rec.stats.push({ day, heap: st.reduce((a, s) => a + s.heap, 0), timers: st.reduce((a, s) => a + s.timers, 0) }); rec.files.push({ day, sizes: dirSizes(work) }); }
       const broken = rec.events.find((e) => e.type === 'internal'); // never call an app healthy when the clock itself failed
       if (broken) throw new Error(`Day365 has a bug and stopped. Please report it: https://github.com/laaielichter/day365/issues/new\n${broken.message}`);
+      const lost = databases.find((d) => d.lost);
+      if (lost) throw new Error(`The ${lost.name} container stopped on day ${day}. Give Docker more memory, or try fewer --days.`);
       if (day === days) break;
       if (moveTime) { const tA = Date.now(); const multi = procs.size > 1, parts = multi ? 24 : 1; for (let k = 1; k <= parts && !exited; k++) await call({ cmd: 'advance', to: start + day * DAY + (DAY * k) / parts }); if (opt.verbose) log(`[day ${day}] day365 advance took ${Date.now() - tA} ms, ${procs.size} process(es)`); }
       if (opt.progress && day % 5 === 0) opt.progress(day, days, new Date(start + day * DAY));
     }
     rec.realMs = Date.now() - real0; rec.processes = procs.size;
-    if (rec.events.some((e) => e.type === 'sqlite') && !otherDatabase(work)) rec.nativeClocks = [];
+    if (databases.length || (rec.events.some((e) => e.type === 'sqlite') && !otherDatabase(work))) rec.nativeClocks = [];
     if (exited) rec.exited = exited;
     if (scenario.finish) await scenario.finish(ctx);
     return rec;

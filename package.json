@@ -1,6 +1,6 @@
 {
   "name": "day365",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Your app works today. Will it work on day 365? Fast-forward a Node or Python app through a year and see what breaks.",
   "type": "module",
   "bin": {
@@ -17,7 +17,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/day365.test.mjs test/python.test.mjs"
+    "test": "node --test test/day365.test.mjs test/python.test.mjs",
+    "test:database": "node --test test/database.test.mjs"
   },
   "engines": {
     "node": ">=20"
@@ -41,13 +42,17 @@
     "flask",
     "celery",
     "sqlite",
+    "postgresql",
+    "mysql",
     "timezone",
     "vibe-coding",
     "cli"
   ],
   "devDependencies": {
     "croner": "^11.2.1",
-    "node-cron": "^4.7.0"
+    "mysql2": "^3.27.0",
+    "node-cron": "^4.7.0",
+    "pg": "^8.23.1"
   },
   "repository": {
     "type": "git",

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+- **PostgreSQL, MySQL and MariaDB on simulated time.** `--postgres` and `--mysql` give the app an empty database in Docker that follows the simulated year: `NOW()`, `CURRENT_TIMESTAMP`, default values, all of it. It is gone afterwards and your own database is not touched. Works for Node and Python.
+- Node: a connection that is still opening now holds the clock. Before, a short timeout around a query could fire too early.
+- Node: `randomUUID()`, `scryptSync()` and other crypto calls without a callback no longer slow a run down.
+
 ## 0.2.2
 
 - Python with asyncio: a connection that is still opening now holds the clock. Before, a timeout around it could fire too early, mostly on a Mac.

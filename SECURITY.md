@@ -14,7 +14,7 @@ Include the version, your operating system and the steps to reproduce it. Remove
 
 ## What it does not protect
 
-Day365 is not a sandbox for untrusted code. The app runs with your own permissions. Native add-ons and programs that the app starts can still reach the network and write outside the copy. A database on your own machine is the real one, so use a test database. Only run apps that you trust.
+Day365 is not a sandbox for untrusted code. The app runs with your own permissions. Native add-ons and programs that the app starts can still reach the network and write outside the copy. A database on your own machine is the real one, so use a test database, or `--postgres` or `--mysql`. Those start an empty one in Docker, with a fixed password, that only your own machine can reach. Only run apps that you trust.
 
 ## The project
 

@@ -68,6 +68,16 @@ if (addr) {
   };
   const event = (type, data) => send({ type, pid: process.pid, at: vnow(), ...data });
 
+  // ---- databases: a jump of this clock is a jump for them too, before the app does anything with it ----
+  const databases = (process.env.DAY365_DATABASES || '').split(',').filter(Boolean).map((port) => {
+    const s = new net.Socket(), asked = []; let gone = false;
+    R.connect.call(s, { port: Number(port), host: '127.0.0.1' }); s.setNoDelay(true); s.unref();
+    s.on('data', (d) => { for (const b of d) if (b === 10) asked.shift()?.(); });
+    s.on('error', () => {}); s.on('close', () => { gone = true; for (const f of asked.splice(0)) f(); });
+    return (ms) => new Promise((ok) => { if (gone) return ok(); asked.push(ok); R.write.call(s, `${Math.round(ms)}\n`); });
+  });
+  const tellDatabases = () => Promise.all(databases.map((tell) => tell(frozen - R.now())));
+
   // ---- timers ----
   const heap = [];
   let seq = 0, refs = 0, keepAlive = null, wake = null, wakeAt = Infinity, live = 0;
@@ -204,7 +214,7 @@ if (addr) {
   for (const k of ['stat', 'lstat']) { const o = fs.promises[k]; fs.promises[k] = async function (...a) { return fixStats(await o.apply(this, a)); }; }
 
   // ---- network: nothing leaves this machine, and waiting for a reply holds the clock ----
-  const waiting = new Set();
+  const waiting = new Set(), speaksFirst = new Set(['3306', process.env.DAY365_MYSQL]), saysReady = new Set(['5432', process.env.DAY365_POSTGRES]);
   const isLocal = (h) => !h || h === 'localhost' || h === '::1' || h === '::' || h === '0.0.0.0' || /^127\./.test(h) || /^::ffff:127\./.test(h);
   const blocked = new Set();
   net.Socket.prototype.connect = function (...a) {
@@ -218,8 +228,18 @@ if (addr) {
     }
     if (!this.__d365) {
       this.__d365 = true;
-      this.on('data', () => waiting.delete(this)); this.on('close', () => waiting.delete(this));
+      let tail = '';
+      this.on('data', (d) => {
+        if (!saysReady.has(String(o && o.port)) || typeof d === 'string') return waiting.delete(this);
+        // PostgreSQL answers in parts. It is done when it says that it is ready, or that it wants the data of a COPY.
+        tail = (tail + d.toString('latin1', Math.max(0, d.length - 6))).slice(-6);
+        if (/^Z\0\0\0\x05[ITE]$/.test(tail) || d[0] === 71 || d[0] === 87) waiting.delete(this);
+      });
+      this.on('close', () => waiting.delete(this));
+      // A connection that is still opening holds the clock too. MySQL speaks first, so there it is open after the greeting.
+      this.on('connect', () => { if (!speaksFirst.has(String(o && o.port))) waiting.delete(this); });
     }
+    waiting.add(this);
     return R.connect.apply(this, a);
   };
   net.Socket.prototype.write = function (...a) { if (this.__d365) waiting.add(this); return R.write.apply(this, a); };
@@ -296,7 +316,7 @@ if (addr) {
   // The clock may only jump when the app is truly idle. JavaScript cannot see native work (SQLite, DNS,
   // files, bcrypt, child processes) directly, so follow it through async_hooks.
   const persistent = /^(PROMISE|TickObject|Immediate|Timeout|Timers|Microtask|TCP|PIPE|TTY|UDPWRAP|SIGNALWRAP|MESSAGEPORT|WORKER|FSEVENT|STATWATCHER|DNSCHANNEL|TLSWRAP|HTTP|FILEHANDLE$|DIRHANDLE$|ELDHISTOGRAM|INSPECTOR|QUIC|bound-|Object$|AsyncResource)/;
-  const work = new Map(), ignored = new Map(), zlibId = new WeakMap(), zlibProto = new WeakSet();
+  const work = new Map(), random = new Map(), ignored = new Map(), zlibId = new WeakMap(), zlibProto = new WeakSet();
   // A zlib stream lives long and does many small jobs, so count its jobs, not the stream.
   const followZlib = (id, handle) => {
     zlibId.set(handle, id);
@@ -305,15 +325,26 @@ if (addr) {
     zlibProto.add(proto); const write = proto.write;
     proto.write = function (...a) { const z = zlibId.get(this); if (z) work.set(z, 'ZLIB'); return write.apply(this, a); };
   };
+  let atOnce = false; // the same for pbkdf2Sync and its family
+  const cryptoLib = require('node:crypto');
+  for (const k of Object.keys(cryptoLib)) if (/Sync$/.test(k) && typeof cryptoLib[k] === 'function') {
+    const o = cryptoLib[k]; cryptoLib[k] = function (...a) { atOnce = true; try { return o.apply(this, a); } finally { atOnce = false; } };
+  }
   createHook({
     init(id, type, _, resource) {
       if (type === 'ZLIB') return followZlib(id, resource);
-      if (!persistent.test(type) && !((ignored.get(type) || 0) > 4)) work.set(id, type);
+      if (atOnce || persistent.test(type) || (ignored.get(type) || 0) > 4) return;
+      work.set(id, type); if (type === 'RANDOMBYTESREQUEST') random.set(id, resource);
     },
-    before(id) { work.delete(id); }, // the result is in; anything started next counts as new work
-    destroy(id) { work.delete(id); },
+    before(id) { work.delete(id); random.delete(id); }, // the result is in; anything started next counts as new work
+    destroy(id) { work.delete(id); random.delete(id); },
   }).enable();
-  const busy = () => work.size + waiting.size;
+  const busy = () => {
+    // randomBytes(8) without a callback is done at once, but looks like work until it is garbage collected.
+    for (const [id, job] of random) if (!job.ondone) work.delete(id);
+    random.clear();
+    return work.size + waiting.size;
+  };
   const tickImm = () => new Promise((r) => R.setImmediate(r));
   const PATIENCE = 3000;
   async function settle() {
@@ -341,6 +372,7 @@ if (addr) {
       wrote = false;
       if (h.at > frozen) frozen = h.at;
       { const t = R.now(); seg(t, frozen - t); }
+      if (databases.length) await tellDatabases();
       const now = frozen; let x;
       while ((x = peek()) && x.at <= now) {
         pop(); fired++;
@@ -349,6 +381,7 @@ if (addr) {
       await settle();
     }
     frozen = Math.max(frozen, to);
+    if (databases.length) await tellDatabases();
     skew = frozen - R.now(); seg(R.now(), skew); frozen = null; Object.assign(process.env, clockEnv());
     schedule();
     return fired;
