@@ -2,6 +2,7 @@
 
 - `src/preload.cjs` runs inside the user's app and replaces its clocks. No dependencies, and never touch the real folder, the OS clock or the network.
 - `src/python/sitecustomize.py` does the same for Python. Standard library only, Python 3.9 or newer. Time may only jump when `busy()` finds every thread waiting: anything new that can wait needs a `Wait`.
+- `src/database/` starts a database in Docker. `clock.c` is loaded into it and moves its clock. Every jump of the app's clock is told to it first, and the app goes on only after the answer.
 - `src/runner.mjs` starts the app and moves time. `src/detect.mjs` turns recordings into findings.
 - Run `npm test` before every commit. A new detector needs a test that it finds the bug and a test that a healthy app stays clean. A false alarm is worse than a miss.
 - No runtime dependencies.

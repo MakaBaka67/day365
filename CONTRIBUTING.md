@@ -9,7 +9,7 @@ pip install apscheduler schedule   # for the Python tests
 npm test
 ```
 
-The tests take about a minute: they simulate several years.
+The tests take about a minute: they simulate several years. Changed something for databases? With Docker running: `pip install "psycopg[binary]" asyncpg pymysql cryptography` and `npm run test:database`.
 
 - **Found a false alarm?** That is the most useful report there is. Tell us the app, the command and the finding.
 - **Found a real bug with Day365?** Add a scenario to `examples/`.

@@ -19,7 +19,11 @@ const help = `day365: fast-forward your Node or Python app through a year and se
   --tz <zone>         time zone, e.g. Europe/Amsterdam (default: yours)
   --port <n>          port the app listens on, if it ignores $PORT
   --ready <path>      path that shows the app is up (default /)
-  --env K=V           extra environment variable (repeatable)
+  --postgres[=image]  give the app an empty PostgreSQL on simulated time, in
+                      $DATABASE_URL. Needs Docker. Default image: postgres:17
+  --mysql[=image]     the same with MySQL or MariaDB, for example mariadb:11
+  --env K=V           extra environment variable (repeatable). {postgres} and
+                      {mysql} stand for user:password@host:port/name
   --allow-net <host>  let the app reach this host (default: only this machine)
   --no-control        skip the control run
   --in-place          use the real folder instead of a copy. Changes your data.
@@ -55,6 +59,7 @@ for (let i = 0; i < own.length; i++) {
   else if (a === '--port') o.port = +v();
   else if (a === '--ready') o.ready = v();
   else if (a === '--env') { const [k, ...r] = v().split('='); o.env[k] = r.join('='); }
+  else if (/^--(postgres|mysql)(=.+)?$/.test(a)) { const [, k, image] = /^--(\w+)(?:=(.+))?$/.exec(a); o[k] = image || true; }
   else if (a === '--allow-net') o.allowNet.push(v());
   else if (a === '--no-control') o.control = false;
   else if (a === '--in-place') o.inPlace = true;
@@ -66,6 +71,7 @@ if (!command.length) { console.log(help); process.exit(2); }
 if (!o.scenario && fs.existsSync('day365.scenario.mjs')) o.scenario = path.resolve('day365.scenario.mjs');
 if (!o.probes.length && !o.scenario) o.probes.push('/');
 const tty = process.stderr.isTTY && !json;
+o.note = (m) => console.error(`  ${m}`);
 if (tty) o.progress = (d, n, date) => process.stderr.write(`\r  day ${String(d).padStart(3)} of ${n}  ${date.toISOString().slice(0, 10)} `);
 try {
   const { year, control, findings } = await run(o);
@@ -79,7 +85,7 @@ try {
     for (const f of findings) { console.log(`  day ${String(f.day).padStart(3)}  ${f.date}  ${mark[f.level]}  ${f.title}`); if (f.detail) for (const l of f.detail.split('\n').slice(0, 5)) console.log(`                            ${l}`); }
     if (!findings.length) console.log('  Nothing broke.');
     if (blocked.length) console.log(`\n  Blocked outside hosts: ${blocked.join(', ')}`);
-    if (year.nativeClocks.length) console.log(`\n  Not simulated: these files ask the database for the time, and it answers with today.\n    ${year.nativeClocks.join('\n    ')}`);
+    if (year.nativeClocks.length) console.log(`\n  Not simulated: these files ask the database for the time, and it answers with today. For PostgreSQL or MySQL, try --postgres or --mysql.\n    ${year.nativeClocks.join('\n    ')}`);
     if (year.tz === 'UTC') console.log('\n  UTC has no daylight saving. Try --tz Europe/Amsterdam or your users\' zone.');
     console.log();
   }

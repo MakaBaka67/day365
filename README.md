@@ -67,6 +67,21 @@ Your app must listen on `$PORT`, or pass `--port 3000`. Pick a time zone with da
 - daily jobs that run twice or not at all. Node: `node-cron`, `croner` and `node-schedule`, loaded with `require`. Python: APScheduler, `schedule` and Celery beat
 - memory, timers and files that keep growing
 
+### PostgreSQL and MySQL
+
+Add `--postgres` or `--mysql`. Your app gets an empty database that lives in the simulated year, so `NOW()`, `CURRENT_TIMESTAMP` and default values are right on every day:
+
+```
+npx day365 --postgres -- sh -c "npm run migrate && node server.js"
+npx day365 --mysql=mariadb:11 -- node server.js
+```
+
+It runs in Docker, takes any PostgreSQL, MySQL or MariaDB image that is not Alpine, and is gone afterwards. Your own database is not touched. The address is in `DATABASE_URL`, `DB_HOST`, `PGHOST`, `MYSQL_HOST` and the names that go with them. Does your app want another form? Write it yourself:
+
+```
+npx day365 --postgres --env "DB=postgresql+asyncpg://{postgres}" -- python app.py
+```
+
 ### Add promises
 
 A promise is something that must stay true every day of the year. `npx day365 init` writes a file to fill in:
@@ -100,7 +115,7 @@ Any other agent can follow [`skills/day365/SKILL.md`](skills/day365/SKILL.md). A
 
 ## How it works
 
-1. **Your app gets its own clock.** Day365 replaces every clock, timer and file time inside the app: `Date` and `setTimeout` in Node, `time`, `datetime`, `asyncio` and thread waits in Python. SQLite gets the simulated date too. Your computer keeps the real time.
+1. **Your app gets its own clock.** Day365 replaces every clock, timer and file time inside the app: `Date` and `setTimeout` in Node, `time`, `datetime`, `asyncio` and thread waits in Python. SQLite gets the simulated date too, and so do PostgreSQL and MySQL in Docker. Your computer keeps the real time.
 2. **Time jumps when the app is idle.** The clock waits for queries, files, compression and child processes, so a timeout never fires early because time went fast.
 3. **The same load runs again without time.** A crash or error that also happens when no day passes is not a time bug, so it is left out.
 
@@ -109,10 +124,10 @@ The app runs in a copy of its folder and its Node or Python code cannot reach ot
 ## What it cannot do yet
 
 - Only Node and Python.
-- PostgreSQL and MySQL answer `NOW()` with the real date. Day365 lists the files where it sees this. In Node, SQLite works through `node:sqlite` and `better-sqlite3`.
+- PostgreSQL and MySQL follow the clock only with `--postgres` and `--mysql`. Without them they answer `NOW()` with the real date, and Day365 lists the files where it sees this. In Node, SQLite works through `node:sqlite` and `better-sqlite3`.
 - Python apps on gevent or eventlet, and countdowns in a Celery worker, keep the real clock.
 - Python on Windows uses the time zone of the computer, not `--tz`.
-- A database on your own machine is the real one. Use a test database.
+- Without those two options, a database on your own machine is the real one. Use a test database.
 - Timers shorter than a minute run once per simulated minute.
 - Busy apps take longer. Uptime Kuma needs about 4 seconds per day.
 
