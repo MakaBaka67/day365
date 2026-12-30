@@ -21,9 +21,10 @@ const last = async (opt, url = '/') => {
   return { ...r, text: fs.existsSync(out) ? fs.readFileSync(out, 'utf8') : '' };
 };
 
-test('Python: a healthy app gets no findings, and every clock agrees', { skip }, async () => {
+test('Python: a healthy app gets no findings, and every clock agrees', { skip, timeout: 120000 }, async () => {
   const r = await last({ command: [python, 'healthy.py'], days: 60, probes: ['/'] });
   assert.deepEqual(r.findings, []);
+  assert.deepEqual(r.year.events.filter((e) => e.type === 'impatient'), [], 'the clock gave up waiting for something');
   const s = JSON.parse(r.text), end = base.start + 60 * 864e5;
   assert.equal(s.late + s.alate, 0, 'a timeout fired while real work was still running');
   assert.ok(s.hours >= 1439 && s.slept >= 59 && s.aslept >= 119 && s.queued >= 119, r.text);

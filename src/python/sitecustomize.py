@@ -444,15 +444,24 @@ def _start(address):
         P = m.IocpProactor; select, connect, send_, recv = P.select, P.connect, P.send, P.recv
 
         def vselect(self, timeout=None):
-            if self._results or (timeout is not None and timeout <= 0): return select(self, timeout)
+            if self._results or (timeout is not None and timeout <= 0):
+                self._day365_poked = False
+                return select(self, timeout)
             with Wait(timeout, exact=True) as w:
                 def wake():
                     w.done = True; _overlapped.PostQueuedCompletionStatus(self._iocp, 0, 0, bell.address)
                 w.wake = wake
-                return select(self, w.real())
+                # Windows cannot tell from outside if a result is ready, so follow who will bring one.
+                w.idle = lambda: not w.done and not getattr(self, '_day365_poked', False)
+                try: return select(self, w.real())
+                finally: S.change = object(); self._day365_poked = False
 
         def vconnect(self, conn, address):
-            check(address); clients[id(conn)] = conn.fileno(); return connect(self, conn, address)
+            check(address); clients[id(conn)] = conn.fileno(); key = ('connect', id(conn)); waiting[key] = 1
+            try: f = connect(self, conn, address)
+            except BaseException: waiting.pop(key, None); raise
+            f.add_done_callback(lambda _: waiting.pop(key, None))
+            return f
 
         def vsend(self, conn, *a, **k):
             if clients.get(id(conn)) == conn.fileno(): waiting[id(conn)] = 1
@@ -464,6 +473,12 @@ def _start(address):
             def fn(self, conn, *a, **k):
                 f = original(self, conn, *a, **k); f.add_done_callback(lambda _: waiting.pop(id(conn), None)); return f
             setattr(P, name, fn)
+        poke = m.ProactorEventLoop._write_to_self
+
+        def _write_to_self(self):
+            if self._proactor is not None: self._proactor._day365_poked = True
+            return poke(self)
+        m.ProactorEventLoop._write_to_self = _write_to_self
         P.select, P.connect, P.send = vselect, vconnect, vsend
         for name in ('recv', 'recv_into'): vrecv(name)
 
