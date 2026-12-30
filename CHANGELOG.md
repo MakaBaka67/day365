@@ -2,7 +2,7 @@
 
 ## 0.2.1
 
-- Python on Windows: apps that use asyncio could jump ahead of a reply or stall for minutes. Day365 now follows the Windows event loop exactly.
+- Python on Windows: apps that use asyncio could stall for minutes or jump ahead of a reply. Day365 took the pair of sockets that wakes the event loop for a question without an answer.
 
 ## 0.2.0
 

@@ -326,6 +326,13 @@ def _start(address):
         for fn in (connect, connect_ex, sendto, _real_close): setattr(C, fn.__name__, fn)
         for name in ('send', 'sendall'): setattr(C, name, sender(name))
         for name in ('recv', 'recv_into'): setattr(C, name, receiver(name))
+        pair = getattr(m, 'socketpair', None)
+
+        def socketpair(*a, **k):
+            both = pair(*a, **k)
+            for one in both: clients.pop(id(one), None)  # Windows connects them, but nobody owes an answer
+            return both
+        if pair: m.socketpair = socketpair
         lookup = m.getaddrinfo
 
         def getaddrinfo(host, *a, **k):
