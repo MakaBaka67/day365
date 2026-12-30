@@ -2,6 +2,13 @@ const DAY = 864e5;
 const sig = (l) => l.replace(/\x1b\[[0-9;]*m/g, '').replace(/[0-9a-f]{8}-[0-9a-f-]{27,}/gi, '#').replace(/\b[0-9a-f]{12,}\b/gi, '#').replace(/\d+/g, '#').trim().slice(0, 160);
 const bad = /\b(error|exception|fatal|unhandled|failed|failure|expired|invalid|cannot|ECONN\w*|ENO\w+|E[A-Z]{4,}|RangeError|TypeError)\b/i;
 /** The first line of the app itself in a stack trace, as file:line. */
+/** "at x (file:line:column)" -> "file:line" */
+function ending(where) {
+  const p = (where ?? '').split(/[\s()]/).filter(Boolean).at(-1)?.split(':') ?? [], number = (x) => x !== '' && Number.isInteger(+x);
+  if (p.length > 2 && number(p.at(-1)) && number(p.at(-2))) p.pop();
+  return p.length > 1 && number(p.at(-1)) ? p.join(':') : undefined;
+}
+
 export function place(lines, work) {
   const roots = [work, work?.replace(/\\/g, '/')].filter(Boolean); let py = null;
   for (const l of lines) {
@@ -32,7 +39,7 @@ export function analyse(r, control) {
   const seen = new Set();
   for (const e of r.events) {
     if (e.type === 'crash') { const k = sig(e.message.split('\n')[0]); if (!seen.has(k) && !cCrash.has(k)) { seen.add(k); add('break', 'crash', e.day, `uncaught ${e.message.split('\n')[0]}`, e.message, place(e.message.split('\n'), r.work)); } }
-    if (e.type === 'overflow') add('break', 'timer-overflow', e.day, `a ${(e.ms / DAY).toFixed(1)}-day timer fires after 1 ms instead (Node limit is 24.8 days)`, e.where, place([`at ${e.where}`], r.work) ?? /([^\s()]+:\d+):\d+\)?$/.exec(e.where)?.[1]);
+    if (e.type === 'overflow') add('break', 'timer-overflow', e.day, `a ${(e.ms / DAY).toFixed(1)}-day timer fires after 1 ms instead (Node limit is 24.8 days)`, e.where, place([`at ${e.where}`], r.work) ?? ending(e.where));
   }
 
   // probes: status that was fine at the start and changed later
@@ -55,7 +62,7 @@ export function analyse(r, control) {
     if (per.size < r.days * 0.9 || median([...per.values()]) !== 1) continue;
     const odd = [];
     for (let d = 1; d < r.days; d++) { const k = localDay(r.start + d * DAY, tz), n = per.get(k) || 0; if (n !== 1) odd.push([d, k, n]); }
-    if (odd.length && odd.length <= 10) for (const [d, k, n] of odd) add('break', 'job', d, `daily job "${j.expr}" ran ${n} times on ${k}`, `${j.lib} at ${j.where}`, place([`at ${j.where}`], r.work) ?? /([^\s()]+:\d+)(?::\d+)?\)?$/.exec(j.where ?? '')?.[1]);
+    if (odd.length && odd.length <= 10) for (const [d, k, n] of odd) add('break', 'job', d, `daily job "${j.expr}" ran ${n} times on ${k}`, `${j.lib} at ${j.where}`, place([`at ${j.where}`], r.work) ?? ending(j.where));
   }
 
   // log lines that only appear once time has passed
