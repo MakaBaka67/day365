@@ -1,6 +1,8 @@
 # A key that expires, a thread that dies, a loop that waits by looking at the clock, a call to the outside.
 import os, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import socket
+socket.getfqdn = lambda *a: 'localhost'  # takes half a minute on some Macs
 start = time.time()
 def licence(): time.sleep(10.5 * 86400); raise ValueError('licence ran out')
 threading.Thread(target=licence, name='licence').start()

@@ -1,6 +1,8 @@
 # Daily jobs that daylight saving breaks, and some that are fine.
 import datetime, os, threading, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
+import socket
+socket.getfqdn = lambda *a: 'localhost'  # takes half a minute on some Macs
 import schedule
 from apscheduler.schedulers.background import BackgroundScheduler
 s = BackgroundScheduler(timezone='Europe/Amsterdam')
