@@ -440,13 +440,14 @@ def _start(address):
 
     def patch_proactor(m):
         import _overlapped
+        bell = _overlapped.Overlapped(0)  # never used for I/O, only to wake a loop: asyncio skips results it does not know
         P = m.IocpProactor; select, connect, send_, recv = P.select, P.connect, P.send, P.recv
 
         def vselect(self, timeout=None):
             if self._results or (timeout is not None and timeout <= 0): return select(self, timeout)
             with Wait(timeout, exact=True) as w:
                 def wake():
-                    w.done = True; _overlapped.PostQueuedCompletionStatus(self._iocp, 0, 0, 0)
+                    w.done = True; _overlapped.PostQueuedCompletionStatus(self._iocp, 0, 0, bell.address)
                 w.wake = wake
                 return select(self, w.real())
 
