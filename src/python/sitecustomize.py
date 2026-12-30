@@ -9,7 +9,7 @@ import sys
 
 
 def _start(address):
-    import _thread, builtins, gc, heapq, json, math, time
+    import _thread, errno, gc, heapq, json, math, time
     import _socket, datetime
     from array import array
 
@@ -279,7 +279,6 @@ def _start(address):
     def check(address):
         if isinstance(address, tuple) and not local(address[0]):
             refuse(address[0])
-            import errno
             raise ConnectionRefusedError(errno.ECONNREFUSED, f'Connection to {address[0]} blocked by day365')
 
     def patch_socket(m):
@@ -287,18 +286,34 @@ def _start(address):
 
         def client(self): clients[id(self)] = self.fileno()
 
+        # A connection that is still opening holds the clock too.
+        def opening(self): waiting[('connect', id(self))] = 1
+
         def connect(self, address):
-            check(address); client(self); return base.connect(self, address)
+            check(address); client(self)
+            try: return base.connect(self, address)
+            except BlockingIOError: opening(self); raise
 
         def connect_ex(self, address):
             try: check(address)
             except OSError as e: return e.errno
-            client(self); return base.connect_ex(self, address)
+            client(self); result = base.connect_ex(self, address)
+            if result in (errno.EINPROGRESS, errno.EWOULDBLOCK, getattr(errno, 'WSAEWOULDBLOCK', -1)): opening(self)
+            return result
+
+        def getsockopt(self, *a):  # asking for the error is how a program learns that the connection is open
+            if a[:2] == (_socket.SOL_SOCKET, _socket.SO_ERROR): waiting.pop(('connect', id(self)), None)
+            return base.getsockopt(self, *a)
+
+        def getpeername(self):  # only an open connection has one
+            name = base.getpeername(self); waiting.pop(('connect', id(self)), None)
+            return name
 
         def sender(name):
             original = getattr(base, name)
 
             def fn(self, *a):
+                waiting.pop(('connect', id(self)), None)
                 if clients.get(id(self)) == self.fileno(): waiting[id(self)] = 1
                 return original(self, *a)
             return fn
@@ -321,16 +336,17 @@ def _start(address):
         real_close = C._real_close
 
         def _real_close(self, *a):
-            waiting.pop(id(self), None); clients.pop(id(self), None)
+            waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None)
             return real_close(self, *a)
-        for fn in (connect, connect_ex, sendto, _real_close): setattr(C, fn.__name__, fn)
+        for fn in (connect, connect_ex, getsockopt, getpeername, sendto, _real_close): setattr(C, fn.__name__, fn)
         for name in ('send', 'sendall'): setattr(C, name, sender(name))
         for name in ('recv', 'recv_into'): setattr(C, name, receiver(name))
         pair = getattr(m, 'socketpair', None)
 
         def socketpair(*a, **k):
             both = pair(*a, **k)
-            for one in both: clients.pop(id(one), None)  # Windows connects them, but nobody owes an answer
+            for one in both:  # Windows connects them, but nobody owes an answer
+                clients.pop(id(one), None); waiting.pop(('connect', id(one)), None)
             return both
         if pair: m.socketpair = socketpair
         lookup = m.getaddrinfo

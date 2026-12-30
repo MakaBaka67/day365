@@ -1,6 +1,7 @@
 # A correct app with threads, asyncio, real work and short timeouts around it. No packages needed.
 import asyncio, concurrent.futures, datetime, hashlib, json, os, queue, socket, sqlite3, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+socket.getfqdn = lambda *a: 'localhost'  # takes half a minute on some Macs
 s = dict(hours=0, late=0, slept=0, aslept=0, alate=0, queued=0, child=0)
 start = time.time(); mono = time.monotonic(); perf = time.perf_counter()
 pool = concurrent.futures.ThreadPoolExecutor(2)

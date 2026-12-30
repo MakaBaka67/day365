@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Python with asyncio: a connection that is still opening now holds the clock. Before, a timeout around it could fire too early, mostly on a Mac.
+
 ## 0.2.1
 
 - Python on Windows: apps that use asyncio could stall for minutes or jump ahead of a reply. Day365 took the pair of sockets that wakes the event loop for a question without an answer.
