@@ -179,7 +179,9 @@ if (addr) {
   }
 
   // ---- file times: files written during the run belong to the virtual moment they were written ----
-  // Kernels stamp files up to 4 ms late, so file ages are right to within about an hour.
+  // Kernels stamp files up to 4 ms late, so the clock pauses 5 ms after a write. That is capped, because an
+  // app that writes every minute would take an hour. After the cap, file ages are right to within hours.
+  let wrote = false, pauses = 4000;
   const born = R.now() - R.uptime() * 1000; seg(born, skew0);
   const toVirtual = (ms) => {
     if (!(ms > born) || ms > R.now() + 1000) return ms;
@@ -191,6 +193,9 @@ if (addr) {
     if (s && typeof s.mtimeMs === 'number') for (const k of ['atime', 'mtime', 'ctime', 'birthtime']) { const v = toVirtual(s[k + 'Ms']); s[k + 'Ms'] = v; s[k] = new R.Date(v); }
     return s;
   };
+  const noteWrite = (o, keys) => { for (const k of keys) { const f = o[k]; if (typeof f === 'function') o[k] = function (...a) { wrote = true; return f.apply(this, a); }; } };
+  noteWrite(fs, ['writeFileSync', 'appendFileSync', 'copyFileSync', 'writeSync', 'writeFile', 'appendFile', 'copyFile', 'createWriteStream']);
+  noteWrite(fs.promises, ['writeFile', 'appendFile', 'copyFile', 'open']);
   for (const k of ['statSync', 'lstatSync', 'fstatSync']) { const o = fs[k]; fs[k] = function (...a) { return fixStats(o.apply(this, a)); }; }
   for (const k of ['stat', 'lstat', 'fstat']) {
     const o = fs[k];
@@ -241,13 +246,24 @@ if (addr) {
   // The clock may only jump when the app is truly idle. JavaScript cannot see native work (SQLite, DNS,
   // files, bcrypt, child processes) directly, so follow it through async_hooks.
   const persistent = /^(PROMISE|TickObject|Immediate|Timeout|Timers|Microtask|TCP|PIPE|TTY|UDPWRAP|SIGNALWRAP|MESSAGEPORT|WORKER|FSEVENT|STATWATCHER|DNSCHANNEL|TLSWRAP|HTTP|FILEHANDLE$|DIRHANDLE$|ELDHISTOGRAM|INSPECTOR|QUIC|bound-|Object$|AsyncResource)/;
-  const work = new Map(), ignored = new Map(), zlibs = new Set(); let softUntil = 0;
+  const work = new Map(), ignored = new Map(), zlibId = new WeakMap(), zlibProto = new WeakSet();
+  // A zlib stream lives long and does many small jobs, so count its jobs, not the stream.
+  const followZlib = (id, handle) => {
+    zlibId.set(handle, id);
+    const proto = Object.getPrototypeOf(handle);
+    if (!proto || zlibProto.has(proto) || typeof proto.write !== 'function') return;
+    zlibProto.add(proto); const write = proto.write;
+    proto.write = function (...a) { const z = zlibId.get(this); if (z) work.set(z, 'ZLIB'); return write.apply(this, a); };
+  };
   createHook({
-    init(id, type) { if (!persistent.test(type) && !((ignored.get(type) || 0) > 4)) work.set(id, type); },
-    after(id) { if (work.get(id) === 'ZLIB' || zlibs.has(id)) { zlibs.add(id); softUntil = R.now() + 4; } work.delete(id); }, // zlib may take several steps per job
-    destroy(id) { work.delete(id); zlibs.delete(id); },
+    init(id, type, _, resource) {
+      if (type === 'ZLIB') return followZlib(id, resource);
+      if (!persistent.test(type) && !((ignored.get(type) || 0) > 4)) work.set(id, type);
+    },
+    before(id) { work.delete(id); }, // the result is in; anything started next counts as new work
+    destroy(id) { work.delete(id); },
   }).enable();
-  const busy = () => work.size + waiting.size + (softUntil && R.now() < softUntil ? 1 : 0);
+  const busy = () => work.size + waiting.size;
   const tickImm = () => new Promise((r) => R.setImmediate(r));
   const PATIENCE = 3000;
   async function settle() {
@@ -271,7 +287,8 @@ if (addr) {
     for (;;) {
       const h = peek();
       if (!h || h.at > to) break;
-      if (h.at - frozen > 72e5) await new Promise((r) => R.setTimeout(r, 5)); // keep file times before and after a big jump apart
+      if (h.at - frozen > 72e5 || (wrote && pauses-- > 0)) await new Promise((r) => R.setTimeout(r, 5)); // keep file times on both sides of the jump apart
+      wrote = false;
       if (h.at > frozen) frozen = h.at;
       { const t = R.now(); seg(t, frozen - t); }
       const now = frozen; let x;

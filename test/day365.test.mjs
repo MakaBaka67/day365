@@ -34,7 +34,7 @@ test('daylight saving: a 02:30 job is reported, a 12:00 job is not', async () =>
   assert.ok(!jobs.some((f) => /0 12|0 5/.test(f.title)), JSON.stringify(jobs));
   const s = JSON.parse(read());
   assert.equal(s.croner, 365);
-  assert.ok(Math.abs(s.ages - 3) < 0.05, `file age was ${s.ages} days`);
+  assert.ok(Math.abs(s.ages - 3) < 0.01, `file age was ${s.ages} days`);
 });
 
 test('nothing reaches the internet unless allowed', async () => {
