@@ -1,0 +1,13 @@
+{
+  "name": "day365",
+  "owner": {
+    "name": "laaielichter"
+  },
+  "plugins": [
+    {
+      "name": "day365",
+      "source": "./",
+      "description": "Fast-forward an app through a year and see what breaks."
+    }
+  ]
+}

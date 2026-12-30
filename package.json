@@ -1,0 +1,50 @@
+{
+  "name": "day365",
+  "version": "0.1.0",
+  "description": "Your app works today. Will it work on day 365? Fast-forward a Node app through a year and see what breaks.",
+  "type": "module",
+  "bin": {
+    "day365": "bin/day365.mjs"
+  },
+  "exports": "./src/index.mjs",
+  "files": [
+    "bin",
+    "src",
+    "demo",
+    "skills",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "cursor",
+    "agent-skills",
+    "testing",
+    "time-travel",
+    "simulation",
+    "dst",
+    "cron",
+    "timezone",
+    "vibe-coding",
+    "cli"
+  ],
+  "devDependencies": {
+    "croner": "^11.2.1",
+    "node-cron": "^4.7.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/laaielichter/day365.git"
+  },
+  "homepage": "https://laaielichter.github.io/day365/",
+  "author": "laaielichter"
+}

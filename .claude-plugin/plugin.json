@@ -1,0 +1,17 @@
+{
+  "name": "day365",
+  "version": "0.1.0",
+  "description": "Fast-forward an app through a year and see what breaks: expiring keys, daylight saving, month-end billing, timers, leaks.",
+  "author": {
+    "name": "laaielichter"
+  },
+  "homepage": "https://github.com/laaielichter/day365",
+  "repository": "https://github.com/laaielichter/day365",
+  "license": "MIT",
+  "keywords": [
+    "testing",
+    "time-travel",
+    "dst",
+    "cron"
+  ]
+}

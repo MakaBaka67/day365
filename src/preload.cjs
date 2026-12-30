@@ -1,0 +1,311 @@
+'use strict';
+// Loaded into the app with --require. Replaces every JavaScript clock and timer
+// with a virtual one that the runner can move forward. The OS clock is untouched.
+const addr = process.env.DAY365_SOCKET;
+if (addr) {
+  const net = require('node:net');
+  const fs = require('node:fs');
+  const timers = require('node:timers');
+  const timersP = require('node:timers/promises');
+  const util = require('node:util');
+  const Module = require('node:module');
+  const { performance, PerformanceObserver } = require('node:perf_hooks');
+  const { AsyncResource, createHook } = require('node:async_hooks');
+  const { isMainThread } = require('node:worker_threads');
+
+  const R = {
+    Date, now: Date.now.bind(Date),
+    setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+    setInterval: globalThis.setInterval, clearInterval: globalThis.clearInterval,
+    setImmediate: globalThis.setImmediate,
+    perf: performance.now.bind(performance), hr: process.hrtime.bind(process),
+    hrb: process.hrtime.bigint.bind(process.hrtime), uptime: process.uptime.bind(process),
+    write: net.Socket.prototype.write, connect: net.Socket.prototype.connect,
+  };
+  const TICK = Number(process.env.DAY365_TICK || 60000);
+  const allowNet = new Set((process.env.DAY365_ALLOW_NET || '').split(',').filter(Boolean));
+
+  // ---- clock ----
+  let skew = Number(process.env.DAY365_START || R.now()) - Number(process.env.DAY365_REAL_START || R.now());
+  const skew0 = skew;
+  let frozen = null; // virtual ms while advancing
+  const vnow = () => (frozen !== null ? frozen : R.now() + skew);
+  const jumped = () => vnow() - R.now() - skew0; // how far we have fast-forwarded
+  // Ring buffer of [real ms, skew from then on], to map file times to virtual time. Lives outside the JS
+  // heap so the simulator does not show up in the app's own memory numbers.
+  const SEG = 1 << 18, segT = new Float64Array(SEG), segS = new Float64Array(SEG); let segN = 0;
+  const seg = (t, k) => { segT[segN % SEG] = t; segS[segN % SEG] = k; segN++; };
+
+  class VDate extends R.Date {
+    constructor(...a) { if (a.length) super(...a); else super(vnow()); }
+    static now() { return vnow(); }
+  }
+  // Date() without new must still return a string
+  const DateProxy = new Proxy(VDate, { apply: () => new VDate().toString() });
+  Object.defineProperty(VDate, 'name', { value: 'Date' });
+  VDate.prototype.constructor = DateProxy;
+  Object.defineProperty(VDate, Symbol.hasInstance, { value: (x) => x instanceof R.Date });
+  globalThis.Date = DateProxy;
+
+  performance.now = () => R.perf() + jumped();
+  process.uptime = () => R.uptime() + jumped() / 1000;
+  const hrtime = (prev) => {
+    const t = R.hrb() + BigInt(Math.round(jumped() * 1e6));
+    const s = Number(t / 1000000000n), n = Number(t % 1000000000n);
+    if (!prev) return [s, n];
+    let ds = s - prev[0], dn = n - prev[1];
+    if (dn < 0) { ds--; dn += 1e9; }
+    return [ds, dn];
+  };
+  hrtime.bigint = () => R.hrb() + BigInt(Math.round(jumped() * 1e6));
+  process.hrtime = hrtime;
+
+  // ---- control channel ----
+  let ctl; let ctlReady = false; const backlog = [];
+  const send = (m) => {
+    const s = JSON.stringify(m) + '\n';
+    if (ctlReady) R.write.call(ctl, s); else backlog.push(s);
+  };
+  const event = (type, data) => send({ type, pid: process.pid, at: vnow(), ...data });
+
+  // ---- timers ----
+  const heap = [];
+  let seq = 0, refs = 0, keepAlive = null, wake = null, wakeAt = Infinity, live = 0;
+  const less = (a, b) => a.at < b.at || (a.at === b.at && a.order < b.order);
+  const push = (h) => {
+    let i = heap.push(h) - 1;
+    while (i > 0) { const p = (i - 1) >> 1; if (!less(heap[i], heap[p])) break; [heap[i], heap[p]] = [heap[p], heap[i]]; i = p; }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if (heap.length) {
+      heap[0] = last; let i = 0;
+      for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && less(heap[c + 1], heap[c])) c++; if (!less(heap[c], heap[i])) break; [heap[i], heap[c]] = [heap[c], heap[i]]; i = c; }
+    }
+    return top;
+  };
+  const peek = () => { while (heap.length && heap[0].stamp !== heap[0].t._stamp) pop(); return heap[0]; };
+  const setRefs = (d) => {
+    refs += d;
+    if (refs > 0 && !keepAlive) keepAlive = R.setInterval(() => {}, 1 << 30);
+    if (refs === 0 && keepAlive) { R.clearInterval(keepAlive); keepAlive = null; }
+  };
+  const byId = new Map();
+  const overflowSeen = new Set();
+  class Timeout {
+    constructor(fn, ms, args, repeat) {
+      ms = +ms;
+      if (ms > 2147483647) { // Node really does this: a delay above ~24.8 days fires after 1 ms
+        const where = caller();
+        if (!overflowSeen.has(where)) { overflowSeen.add(where); event('overflow', { ms, where, repeat }); }
+        ms = 1;
+      }
+      if (!(ms >= 1)) ms = 1;
+      this._idleTimeout = ms; this._onTimeout = fn; this._args = args; this._repeat = repeat ? ms : null;
+      this._ref = true; this._live = false; this._id = ++seq; this._stamp = 0;
+      this._res = new AsyncResource('Timeout');
+      arm(this);
+    }
+    ref() { if (!this._ref) { this._ref = true; if (this._live) setRefs(1); } return this; }
+    unref() { if (this._ref) { this._ref = false; if (this._live) setRefs(-1); } return this; }
+    hasRef() { return this._ref; }
+    refresh() { if (this._onTimeout) arm(this); return this; }
+    close() { disarm(this); return this; }
+    [Symbol.toPrimitive]() { byId.set(this._id, this); return this._id; }
+  }
+  if (Symbol.dispose) Timeout.prototype[Symbol.dispose] = function () { disarm(this); };
+  function arm(t) {
+    const base = vnow(); let at = base + t._idleTimeout;
+    // While fast-forwarding, sub-minute timers fire once per virtual minute, exactly on the minute.
+    if (frozen !== null && t._idleTimeout < TICK) at = Math.ceil((at) / TICK) * TICK;
+    if (!t._live) { t._live = true; live++; if (t._ref) setRefs(1); }
+    t._stamp = ++seq;
+    push({ at, order: seq, stamp: seq, t });
+    if (frozen === null) schedule();
+  }
+  function disarm(t) {
+    if (!t._live) return;
+    t._live = false; live--; t._stamp = -1; byId.delete(t._id); if (t._ref) setRefs(-1);
+  }
+  function schedule() { // between jumps, virtual time flows at normal speed
+    const h = peek();
+    if (!h) return;
+    if (wake && wakeAt <= h.at) return;
+    if (wake) R.clearTimeout(wake);
+    wakeAt = h.at;
+    wake = R.setTimeout(() => { wake = null; wakeAt = Infinity; if (frozen === null) { fireDue(vnow()); schedule(); } }, Math.max(0, Math.min(h.at - vnow(), 1 << 30)));
+    wake.unref();
+  }
+  function fire(h) {
+    const t = h.t;
+    if (t._repeat !== null) arm(t); else { disarm(t); }
+    if (typeof t._onTimeout === 'function') t._res.runInAsyncScope(t._onTimeout, t, ...t._args);
+  }
+  function fireDue(limit) {
+    let h;
+    while ((h = peek()) && h.at <= limit) {
+      pop();
+      try { fire(h); } catch (e) { R.setImmediate(() => { throw e; }); }
+    }
+  }
+  const check = (fn) => { if (typeof fn !== 'function') { const e = new TypeError('The "callback" argument must be of type function. Received ' + util.inspect(fn)); e.code = 'ERR_INVALID_ARG_TYPE'; throw e; } };
+  const setTimeoutV = function setTimeout(fn, ms, ...a) { check(fn); return new Timeout(fn, ms, a, false); };
+  const setIntervalV = function setInterval(fn, ms, ...a) { check(fn); return new Timeout(fn, ms, a, true); };
+  const clearV = function clearTimeout(t) {
+    if (t instanceof Timeout) return disarm(t);
+    if (typeof t === 'number' || typeof t === 'string') { const x = byId.get(+t); if (x) disarm(x); return; }
+    if (t) R.clearTimeout(t);
+  };
+  const abortErr = (s) => { const e = new Error('The operation was aborted', { cause: s.reason }); e.name = 'AbortError'; e.code = 'ABORT_ERR'; return e; };
+  const sleep = (ms, value, o = {}) => new Promise((res, rej) => {
+    const s = o && o.signal; if (s && s.aborted) return rej(abortErr(s));
+    const onAbort = () => { disarm(t); rej(abortErr(s)); };
+    const t = setTimeoutV(() => { if (s) s.removeEventListener('abort', onAbort); res(value); }, ms);
+    if (o && o.ref === false) t.unref();
+    if (s) s.addEventListener('abort', onAbort, { once: true });
+  });
+  async function* every(ms, value, o) { for (;;) { await sleep(ms, undefined, o); yield value; } }
+  Object.defineProperty(setTimeoutV, util.promisify.custom, { enumerable: true, get: () => sleep });
+  globalThis.setTimeout = timers.setTimeout = setTimeoutV;
+  globalThis.setInterval = timers.setInterval = setIntervalV;
+  globalThis.clearTimeout = timers.clearTimeout = clearV;
+  globalThis.clearInterval = timers.clearInterval = clearV;
+  timersP.setTimeout = sleep; timersP.setInterval = every;
+  if (timersP.scheduler) try { timersP.scheduler.wait = (ms, o) => sleep(ms, undefined, o); } catch {}
+
+  function caller() {
+    const lines = (new Error().stack || '').split('\n').slice(1).filter((l) => !l.includes(__filename) && !l.includes('node:'));
+    return (lines[0] || 'unknown').trim().replace(/^at /, '').replace(process.cwd() + '/', '');
+  }
+
+  // ---- file times: files written during the run belong to the virtual moment they were written ----
+  // Kernels stamp files up to 4 ms late, so file ages are right to within about an hour.
+  const born = R.now() - R.uptime() * 1000; seg(born, skew0);
+  const toVirtual = (ms) => {
+    if (!(ms > born) || ms > R.now() + 1000) return ms;
+    let lo = Math.max(0, segN - SEG), hi = segN - 1;
+    while (lo < hi) { const m = Math.floor((lo + hi + 1) / 2); if (segT[m % SEG] <= ms + 4) lo = m; else hi = m - 1; }
+    return ms + segS[lo % SEG];
+  };
+  const fixStats = (s) => {
+    if (s && typeof s.mtimeMs === 'number') for (const k of ['atime', 'mtime', 'ctime', 'birthtime']) { const v = toVirtual(s[k + 'Ms']); s[k + 'Ms'] = v; s[k] = new R.Date(v); }
+    return s;
+  };
+  for (const k of ['statSync', 'lstatSync', 'fstatSync']) { const o = fs[k]; fs[k] = function (...a) { return fixStats(o.apply(this, a)); }; }
+  for (const k of ['stat', 'lstat', 'fstat']) {
+    const o = fs[k];
+    fs[k] = function (...a) { const cb = a.pop(); return o.call(this, ...a, typeof cb === 'function' ? (e, s) => cb(e, fixStats(s)) : cb); };
+  }
+  for (const k of ['stat', 'lstat']) { const o = fs.promises[k]; fs.promises[k] = async function (...a) { return fixStats(await o.apply(this, a)); }; }
+
+  // ---- network: nothing leaves this machine, and waiting for a reply holds the clock ----
+  const waiting = new Set();
+  const isLocal = (h) => !h || h === 'localhost' || h === '::1' || h === '::' || h === '0.0.0.0' || /^127\./.test(h) || /^::ffff:127\./.test(h);
+  const blocked = new Set();
+  net.Socket.prototype.connect = function (...a) {
+    const o = Array.isArray(a[0]) ? a[0][0] : typeof a[0] === 'object' ? a[0] : typeof a[0] === 'string' && isNaN(a[0]) ? { path: a[0] } : { port: a[0], host: a[1] };
+    const host = o && !o.path ? o.host : null;
+    if (host && !isLocal(host) && !allowNet.has(host) && !allowNet.has('*')) {
+      if (!blocked.has(host)) { blocked.add(host); event('blocked', { host }); }
+      const e = new Error(`connect ECONNREFUSED ${host}:${o.port} (blocked by day365)`); e.code = 'ECONNREFUSED'; e.errno = -111; e.syscall = 'connect'; e.address = host; e.port = o.port;
+      process.nextTick(() => this.destroy(e));
+      return this;
+    }
+    if (!this.__d365) {
+      this.__d365 = true;
+      this.on('data', () => waiting.delete(this)); this.on('close', () => waiting.delete(this));
+    }
+    return R.connect.apply(this, a);
+  };
+  net.Socket.prototype.write = function (...a) { if (this.__d365) waiting.add(this); return R.write.apply(this, a); };
+
+  // ---- known schedulers: record every run so missed and double runs can be proven ----
+  let jobs = 0;
+  const watch = (lib, expr, fn, tz) => {
+    if (typeof fn !== 'function') return fn;
+    const id = ++jobs, where = caller();
+    event('job', { id, lib, expr: String(expr), tz, where });
+    return function (...a) { event('run', { id }); return fn.apply(this, a); };
+  };
+  const patched = new WeakSet(), swapped = new WeakMap();
+  const wrapLast = (lib, a) => { const i = a.findIndex((x) => typeof x === 'function'), op = a.find((x) => x && typeof x === 'object' && !(x instanceof R.Date)); if (i > 0 && typeof a[0] === 'string') a[i] = watch(lib, a[0], a[i], op && op.timezone); return a; };
+  const patchers = {
+    'node-cron': (m) => { for (const t of [m, m.default]) if (t && typeof t.schedule === 'function' && !patched.has(t)) { const o = t.schedule; patched.add(t); try { t.schedule = function (e, f, op) { return o.call(this, e, watch('node-cron', e, f, op && op.timezone), op); }; } catch {} } },
+    croner: (m) => { const C = m.Cron || m.default || m; if (typeof C !== 'function') return; const W = new Proxy(C, { construct: (T, a) => new T(...wrapLast('croner', a)), apply: (T, t, a) => new C(...wrapLast('croner', a)) }); return typeof m === 'function' ? W : new Proxy(m, { get: (o, k) => (o[k] === C ? W : o[k]) }); },
+    'node-schedule': (m) => { if (patched.has(m)) return; patched.add(m); const o = m.scheduleJob; m.scheduleJob = function (...a) { const i = a.findIndex((x) => typeof x === 'function'); if (i > 0) a[i] = watch('node-schedule', typeof a[i - 1] === 'object' ? JSON.stringify(a[i - 1]) : a[i - 1], a[i]); return o.apply(this, a); }; },
+  };
+  const load = Module._load;
+  Module._load = function (req, ...rest) { const m = load.call(this, req, ...rest); if (!m || !Object.hasOwn(patchers, req)) return m; if (swapped.has(m)) return swapped.get(m); try { const w = patchers[req](m) || m; swapped.set(m, w); return w; } catch { return m; } };
+
+  // ---- fast-forward ----
+  // The clock may only jump when the app is truly idle. JavaScript cannot see native work (SQLite, DNS,
+  // files, bcrypt, child processes) directly, so follow it through async_hooks.
+  const persistent = /^(PROMISE|TickObject|Immediate|Timeout|Timers|Microtask|TCP|PIPE|TTY|UDPWRAP|SIGNALWRAP|MESSAGEPORT|WORKER|FSEVENT|STATWATCHER|DNSCHANNEL|TLSWRAP|HTTP|FILEHANDLE$|DIRHANDLE$|ELDHISTOGRAM|INSPECTOR|QUIC|bound-|Object$|AsyncResource)/;
+  const work = new Map(), ignored = new Map(), zlibs = new Set(); let softUntil = 0;
+  createHook({
+    init(id, type) { if (!persistent.test(type) && !((ignored.get(type) || 0) > 4)) work.set(id, type); },
+    after(id) { if (work.get(id) === 'ZLIB' || zlibs.has(id)) { zlibs.add(id); softUntil = R.now() + 4; } work.delete(id); }, // zlib may take several steps per job
+    destroy(id) { work.delete(id); zlibs.delete(id); },
+  }).enable();
+  const busy = () => work.size + waiting.size + (softUntil && R.now() < softUntil ? 1 : 0);
+  const tickImm = () => new Promise((r) => R.setImmediate(r));
+  const PATIENCE = 3000;
+  async function settle() {
+    await tickImm();
+    if (!busy()) return;
+    const t0 = R.now(); let calm = 0;
+    while (calm < 3) {
+      if (R.now() - t0 > 3) await new Promise((r) => R.setTimeout(r, 1)); else await tickImm();
+      if (busy()) calm = 0; else calm++;
+      if (R.now() - t0 > PATIENCE) { // something never ends (a long poll, a daemon): stop waiting for it
+        for (const type of new Set(work.values())) ignored.set(type, (ignored.get(type) || 0) + 1);
+        event('impatient', { types: [...new Set(work.values())], sockets: waiting.size });
+        work.clear(); waiting.clear(); return;
+      }
+    }
+  }
+  async function advance(to) {
+    frozen = vnow(); if (wake) { R.clearTimeout(wake); wake = null; wakeAt = Infinity; }
+    let fired = 0;
+    await settle();
+    for (;;) {
+      const h = peek();
+      if (!h || h.at > to) break;
+      if (h.at - frozen > 72e5) await new Promise((r) => R.setTimeout(r, 5)); // keep file times before and after a big jump apart
+      if (h.at > frozen) frozen = h.at;
+      { const t = R.now(); seg(t, frozen - t); }
+      const now = frozen; let x;
+      while ((x = peek()) && x.at <= now) {
+        pop(); fired++;
+        try { fire(x); } catch (e) { process.emit('uncaughtException', e) || R.setImmediate(() => { throw e; }); }
+      }
+      await settle();
+    }
+    frozen = Math.max(frozen, to);
+    skew = frozen - R.now(); seg(R.now(), skew); frozen = null;
+    schedule();
+    return fired;
+  }
+
+  let gc = null;
+  try { require('node:v8').setFlagsFromString('--expose-gc'); gc = require('node:vm').runInNewContext('gc'); } catch {}
+
+  process.on('uncaughtExceptionMonitor', (e, origin) => event('crash', { origin, message: String((e && e.stack) || e).slice(0, 1500) }));
+
+  Module.syncBuiltinESMExports && Module.syncBuiltinESMExports();
+
+  ctl = new net.Socket();
+  R.connect.call(ctl, addr);
+  let buf = '';
+  ctl.setEncoding('utf8');
+  ctl.on('connect', () => { ctlReady = true; R.write.call(ctl, JSON.stringify({ type: 'hello', pid: process.pid, main: isMainThread, argv: process.argv.slice(1, 3) }) + '\n'); for (const s of backlog.splice(0)) R.write.call(ctl, s); ctl.unref(); });
+  ctl.on('error', () => {});
+  ctl.on('data', async (d) => {
+    buf += d; let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
+      if (m.cmd === 'advance') { const fired = await advance(m.to); send({ type: 'done', re: m.id, fired, at: vnow() }); }
+      if (m.cmd === 'stats') { if (m.gc && gc) { gc(); gc(); } send({ type: 'done', re: m.id, heap: process.memoryUsage().heapUsed, timers: live, at: vnow() }); }
+    }
+  });
+}

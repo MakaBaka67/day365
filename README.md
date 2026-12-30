@@ -1,1 +1,123 @@
-# day365
+<p align="center">
+  <a href="https://laaielichter.github.io/day365/"><img src="docs/planner.svg" alt="Your app works today. Will it work on day 365? A year planner fills up day by day and four days are circled in red." width="100%"></a>
+</p>
+
+<h1 align="center">Day365</h1>
+
+<p align="center"><b>Fast-forward your Node app through a year and see what breaks.</b><br>For developers and their coding agents. No code changes, no account, no dependencies.</p>
+
+<p align="center">
+  <a href="https://github.com/laaielichter/day365/actions/workflows/ci.yml"><img src="https://github.com/laaielichter/day365/actions/workflows/ci.yml/badge.svg" alt="Tests"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-14225C" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/node-20%2B-14225C" alt="Node 20 or newer">
+  <img src="https://img.shields.io/badge/dependencies-0-14225C" alt="No dependencies">
+</p>
+
+Tests check that your app works now. Keys expire in 90 days, clocks change in March, and a customer who joined on 31 January never gets a bill for February. You find out when a user does.
+
+## Try it
+
+```
+npx github:laaielichter/day365 demo
+```
+
+A small shop with four planted bugs. A normal test passes. A year does not:
+
+```
+  365 days in 6.5 seconds, 1220 requests, time zone Europe/Amsterdam
+
+  day   0  2027-01-01  BREAKS  a 30.0-day timer fires after 1 ms instead (Node limit is 24.8 days)
+                               signup (shop.cjs:11:3)
+  day  59  2027-03-01  BREAKS  promise broken: every customer is billed once a month
+                               customer 11 (since 2027-01-31) got 0 invoices in 2027-02
+  day  86  2027-03-28  BREAKS  promise broken: the nightly report runs every night
+                               no report was made last night
+  day  91  2027-04-02  BREAKS  GET /invite answers 500 instead of 200 (and never recovers)
+```
+
+## It finds real bugs
+
+[Uptime Kuma](https://github.com/louislam/uptime-kuma) 2.5.13 can plan maintenance for every 3 days. It starts once and then never again until the server restarts. [Its users reported it](https://github.com/louislam/uptime-kuma/issues/8192). Day365 shows it in 85 seconds:
+
+| 20 simulated days | Maintenance started on day |
+| --- | --- |
+| Version 2.5.13 | 1 |
+| Same version with a two-line fix | 1, 4, 7, 10, 13, 16, 19 |
+
+[Run this test yourself](examples/uptime-kuma.mjs). Verdaccio, Node-RED and json-server ran a full year on their default setup without a single false alarm.
+
+## Use it on your app
+
+```
+npx github:laaielichter/day365 --tz Europe/Amsterdam -- node server.js
+```
+
+Your app must listen on `$PORT`, or pass `--port 3000`. Pick a time zone with daylight saving. Without any setup Day365 looks for:
+
+- crashes, and pages that stop working
+- errors that are new in the log
+- timers above Node's 24.8-day limit, which fire at once
+- daily jobs that run twice or not at all (`node-cron`, `croner` and `node-schedule`, loaded with `require`)
+- memory, timers and files that keep growing
+
+### Add promises
+
+A promise is something that must stay true every day of the year. `npx github:laaielichter/day365 init` writes a file to fill in:
+
+```js
+// day365.scenario.mjs
+export async function day({ request }) {
+  await request('POST', '/signup');
+}
+
+export const promises = {
+  'yesterday has a report': async ({ request, day }) => {
+    const { json } = await request('GET', '/reports');
+    return json.length >= day || `only ${json.length} reports after ${day} days`;
+  },
+};
+```
+
+## For coding agents
+
+An agent tests what works now and calls it done. The skill in this repo teaches it to look for everything that depends on time, write the promises, run the year and fix what breaks.
+
+Claude Code:
+
+```
+/plugin marketplace add laaielichter/day365
+/plugin install day365@day365
+```
+
+Any other agent can follow [`skills/day365/SKILL.md`](skills/day365/SKILL.md). Add `--json` for machine-readable output. The exit code is 0 when nothing broke, 1 when something did and 2 when it could not run.
+
+## How it works
+
+1. **Your app gets its own clock.** Day365 replaces `Date`, all timers, `performance.now`, `process.hrtime`, `process.uptime` and file times inside the app. Your computer keeps the real time.
+2. **Time jumps when the app is idle.** The clock waits for queries, files, compression and child processes, so a timeout never fires early because time went fast.
+3. **The same load runs again without time.** A crash or error that also happens when no day passes is not a time bug, so it is left out.
+
+The app runs in a copy of its folder and Node code in it cannot reach other machines. A simulated year sends no real email. Read [what is protected and what is not](SECURITY.md).
+
+## What it cannot do yet
+
+- Only Node. Python is the next step.
+- SQL such as `CURRENT_TIMESTAMP` gets the real date. Day365 lists the files where it sees this.
+- A database on your own machine is the real one. Use a test database.
+- Timers shorter than a minute run once per simulated minute.
+- Busy apps take longer. Uptime Kuma needs about 4 seconds per day.
+
+## How it compares
+
+| | Whole app | Real async work | Finds the bug for you |
+| --- | --- | --- | --- |
+| Fake timers in a test framework | no | no | no |
+| [libfaketime](https://github.com/wolfcw/libfaketime) | yes | yes | no |
+| [ChronoWarp](https://github.com/md1qamar/chronowarp) | yes | yes | no, you move the clock and look |
+| Day365 | Node only | yes | yes |
+
+## Help
+
+A false alarm is the most useful thing you can [report](https://github.com/laaielichter/day365/issues/new/choose). See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+MIT license. The font on the website is [Archivo](https://github.com/Omnibus-Type/Archivo), under the [Open Font License](docs/archivo-LICENSE.txt).
