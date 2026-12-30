@@ -305,6 +305,10 @@ def _start(address):
             if a[:2] == (_socket.SOL_SOCKET, _socket.SO_ERROR): waiting.pop(('connect', id(self)), None)
             return base.getsockopt(self, *a)
 
+        def getpeername(self):  # only an open connection has one
+            name = base.getpeername(self); waiting.pop(('connect', id(self)), None)
+            return name
+
         def sender(name):
             original = getattr(base, name)
 
@@ -334,14 +338,15 @@ def _start(address):
         def _real_close(self, *a):
             waiting.pop(id(self), None); waiting.pop(('connect', id(self)), None); clients.pop(id(self), None)
             return real_close(self, *a)
-        for fn in (connect, connect_ex, getsockopt, sendto, _real_close): setattr(C, fn.__name__, fn)
+        for fn in (connect, connect_ex, getsockopt, getpeername, sendto, _real_close): setattr(C, fn.__name__, fn)
         for name in ('send', 'sendall'): setattr(C, name, sender(name))
         for name in ('recv', 'recv_into'): setattr(C, name, receiver(name))
         pair = getattr(m, 'socketpair', None)
 
         def socketpair(*a, **k):
             both = pair(*a, **k)
-            for one in both: clients.pop(id(one), None)  # Windows connects them, but nobody owes an answer
+            for one in both:  # Windows connects them, but nobody owes an answer
+                clients.pop(id(one), None); waiting.pop(('connect', id(one)), None)
             return both
         if pair: m.socketpair = socketpair
         lookup = m.getaddrinfo
